@@ -5,8 +5,9 @@ import typer
 from .api import JimakuClient
 from .colorscheme import configure_typer
 from .download import app as download_app
-from .output import log_error
+from .output import diagnostic_session, log_error
 from .search import app as search_app
+from .state import Quiet, State, Verbose
 
 configure_typer()
 app = typer.Typer(
@@ -16,7 +17,7 @@ app = typer.Typer(
 
 
 @app.callback()
-def main(ctx: typer.Context):
+def main(ctx: typer.Context, quiet: Quiet = False, verbose: Verbose = False) -> None:
     """A CLI for downloading subtitles from jimaku.cc."""
     api_key = os.environ.get("JIMAKU_API_KEY")
     if not api_key:
@@ -24,7 +25,12 @@ def main(ctx: typer.Context):
             "No API key found. Please set the JIMAKU_API_KEY environment variable."
         )
         raise typer.Exit(1)
-    ctx.obj = JimakuClient(api_key=api_key)
+    # The option callbacks ran before this state existed, so the root records its
+    # own flags; a -q/-v after the subcommand is folded in by its callback.
+    state = State(client=JimakuClient(api_key=api_key))
+    state.record(quiet=quiet, verbose=verbose)
+    ctx.obj = state
+    ctx.with_resource(diagnostic_session(verbose=state.verbose, api_key=api_key))
 
 
 app.add_typer(download_app)

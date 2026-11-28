@@ -8,6 +8,8 @@ from typer.testing import CliRunner
 from jimaku_cli.api import Entry, FileEntry
 from jimaku_cli.download import app, filter_release
 
+from .helpers import state
+
 
 def candidate(name: str, modified: str = "2026-01-01T00:00:00Z") -> FileEntry:
     return FileEntry(
@@ -51,7 +53,7 @@ def download(tmp_path):
                 "--no-all", "--no-rename", "--no-overwrite",
                 "--no-sync", *flags,
             ],
-            obj=client,
+            obj=state(client),
             catch_exceptions=False,
         )
         return result, client

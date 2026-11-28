@@ -8,6 +8,8 @@ from typer.testing import CliRunner
 from jimaku_cli.api import Entry, FileEntry
 from jimaku_cli.download import app
 
+from .helpers import state
+
 
 class DownloadClient:
     api_key = "fixture-key"
@@ -39,7 +41,7 @@ def invoke(directory, client, *flags):
             "--id", "1", str(directory), "--release", "re:.",
             "--no-overwrite", "--no-sync", *flags,
         ],
-        obj=client,
+        obj=state(client),
         catch_exceptions=False,
     )
 

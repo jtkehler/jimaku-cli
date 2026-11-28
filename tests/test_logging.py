@@ -7,14 +7,18 @@ import os
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
 from jimaku_cli import cli, postprocess
 from jimaku_cli.api import Entry, FileEntry, JimakuError
 from jimaku_cli.download import app
+from jimaku_cli.output import LOG_NAMESPACES
 from jimaku_cli.search import app as search_app
+
+from .helpers import state
 
 runner = CliRunner()
 
@@ -73,6 +77,14 @@ class StubClient:
         self.downloaded.append(dest)
 
 
+class LoggingClient(StubClient):
+    """Logs the way the real client does, so diagnostics have something to show."""
+
+    def get_files(self, entry_id: int) -> list[FileEntry]:
+        logging.getLogger("jimaku_cli.api").debug("listing fixture")
+        return super().get_files(entry_id)
+
+
 @pytest.fixture
 def library(tmp_path: Path):
     """Build a directory of empty video files for the given episode numbers."""
@@ -85,30 +97,51 @@ def library(tmp_path: Path):
     return build
 
 
+def invoke(client: StubClient, *args: str, key: str = "fixture-key") -> Result:
+    """Invoke the root command, which is what starts logging, against a stub client."""
+    with patch.object(cli, "JimakuClient", lambda **kwargs: client):
+        return runner.invoke(
+            cli.app,
+            list(args),
+            env={"JIMAKU_API_KEY": key},
+            catch_exceptions=False,
+        )
+
+
 def run(
     directory: Path,
     client: StubClient,
     *args: str,
     release: str = "re:.",
     sync: bool = False,
-):
+) -> Result:
     """Invoke `download` against a stub with explicit release and handling options."""
-    return runner.invoke(
-        app,
-        [
-            "--id",
-            "1",
-            str(directory),
-            "--release",
-            release,
-            "--no-rename",
-            "--no-overwrite",
-            "--sync" if sync else "--no-sync",
-            *args,
-        ],
-        obj=client,
-        catch_exceptions=False,
+    return invoke(
+        client,
+        "download",
+        "--id",
+        "1",
+        str(directory),
+        "--release",
+        release,
+        "--no-rename",
+        "--no-overwrite",
+        "--sync" if sync else "--no-sync",
+        *args,
     )
+
+
+def logger_state() -> list[tuple[int, list[logging.Handler], bool]]:
+    """Level, handlers and propagation of the namespaces a diagnostic session owns."""
+    return [
+        (logger.level, logger.handlers[:], logger.propagate)
+        for logger in map(logging.getLogger, LOG_NAMESPACES)
+    ]
+
+
+def fill(template: list[str], directory: Path, flag: str = "") -> list[str]:
+    """Substitute a command line's FLAG and DIR placeholders."""
+    return [{"FLAG": flag, "DIR": str(directory)}.get(arg, arg) for arg in template]
 
 
 def test_a_written_subtitle_is_reported_by_default(library):
@@ -363,7 +396,11 @@ def test_an_api_failure_in_search_is_reported_on_stderr(tmp_path, monkeypatch):
         if name.startswith("JIMAKU_SEARCH_"):
             monkeypatch.delenv(name)
     (tmp_path / "Frieren - 01.mkv").touch()
-    result = runner.invoke(search_app, [str(tmp_path)], obj=_ExplodingClient())
+    result = runner.invoke(
+        search_app,
+        [str(tmp_path)],
+        obj=state(_ExplodingClient()),
+    )
 
     assert result.exit_code != 0
     assert "upstream exploded" in result.stderr
@@ -426,13 +463,9 @@ def test_a_listing_failure_ends_the_run_before_any_video(library):
 
 @pytest.mark.parametrize("flags", [("-v",), ("--verbose",)])
 def test_verbose_enables_diagnostics_and_restores_logging(library, flags):
-    class LoggingClient(StubClient):
-        def get_files(self, entry_id):
-            logging.getLogger("jimaku_cli.api").debug("listing fixture")
-            return super().get_files(entry_id)
-
     root = logging.getLogger()
     before = (root.level, root.handlers[:])
+    owned = logger_state()
     directory = library(1)
     for options in (flags, (), ("-q",)):
         result = run(directory, LoggingClient(), *options)
@@ -440,6 +473,7 @@ def test_verbose_enables_diagnostics_and_restores_logging(library, flags):
         assert result.stdout == ""
         assert result.stderr.count("listing fixture") == (1 if options == flags else 0)
         assert (root.level, root.handlers) == before
+        assert logger_state() == owned
         if options == ("-q",):
             assert result.stderr == ""
 
@@ -568,11 +602,6 @@ def test_verbosity_help_does_not_suggest_a_numeric_argument():
     ],
 )
 def test_public_output_modes(library, flags, all_outcomes, diagnostics):
-    class LoggingClient(StubClient):
-        def get_files(self, entry_id):
-            logging.getLogger("jimaku_cli.api").debug("listing fixture")
-            return super().get_files(entry_id)
-
     directory = library(1, 2, 3)
     existing = directory / subtitle_name(2)
     existing.write_text("existing subtitle", encoding="utf-8")
@@ -612,27 +641,147 @@ def test_quiet_reports_failures_without_downloads(library, flags):
 
 
 @pytest.mark.parametrize(
-    "flags",
+    "template",
     [
-        ("-q", "-v"),
-        ("-v", "-q"),
-        ("-qv",),
-        ("--quiet", "--verbose"),
-        ("--verbose", "--quiet"),
+        ["download", "--id", "1", "DIR", "-q", "-v"],
+        ["download", "--id", "1", "DIR", "-v", "-q"],
+        ["download", "--id", "1", "DIR", "-qv"],
+        ["download", "--id", "1", "DIR", "--quiet", "--verbose"],
+        ["download", "--id", "1", "DIR", "--verbose", "--quiet"],
+        ["download", "-v", "-q", "--id", "1", "DIR"],
+        ["-q", "-v", "download", "--id", "1", "DIR"],
+        ["-v", "-q", "download", "--id", "1", "DIR"],
+        ["-q", "download", "--id", "1", "DIR", "-v"],
+        ["-v", "download", "-q", "--id", "1", "DIR"],
     ],
 )
-def test_conflicting_output_flags_do_no_work(library, monkeypatch, flags):
+def test_conflicting_output_flags_do_no_work(library, template: list[str]) -> None:
+    """In any order, and on either side of the subcommand."""
+
     class NoWorkClient(StubClient):
         def get_entry(self, entry_id):
             raise AssertionError("invalid flags must be rejected before work")
 
-    monkeypatch.setenv("JIMAKU_API_KEY", "fixture-key")
-    monkeypatch.setattr(cli, "JimakuClient", lambda **kwargs: NoWorkClient())
-    result = runner.invoke(
-        cli.app,
-        ["download", "--id", "1", str(library(1)), *flags],
-        catch_exceptions=False,
-    )
+    result = invoke(NoWorkClient(), *fill(template, library(1)))
+
     assert result.exit_code == 2
     assert result.stdout == ""
     assert "cannot be combined" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        ["FLAG", "download", "--id", "1", "DIR"],
+        ["download", "FLAG", "--id", "1", "DIR"],
+        ["download", "--id", "1", "DIR", "FLAG"],
+        ["FLAG", "download", "--id", "1", "DIR", "FLAG"],
+    ],
+)
+@pytest.mark.parametrize("flag", ["-q", "--quiet", "-v", "--verbose"])
+def test_global_flags_work_before_and_after_the_subcommand(
+    library, template: list[str], flag: str
+) -> None:
+    verbose = flag in ("-v", "--verbose")
+
+    result = invoke(LoggingClient([]), *fill(template, library(1), flag))
+
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout == ""
+    # A missing episode is hidden when quiet; the listing log shows only when verbose.
+    assert ("[missing]" in result.stderr) == verbose
+    assert result.stderr.count("listing fixture") == (1 if verbose else 0)
+
+
+@pytest.mark.parametrize(
+    "template, exit_code",
+    [
+        (["-v", "download", "--id", "1", "DIR"], 0),
+        (["download", "--id", "1", "DIR", "-v"], 0),
+        (["-v", "download", "--id", "x", "DIR"], 2),
+        (["download", "-v", "--id", "x", "DIR"], 2),
+        (["download", "-v", "-q", "--id", "1", "DIR"], 2),
+        (["-v", "-q", "download", "--id", "1", "DIR"], 2),
+    ],
+)
+def test_logging_is_restored_after_every_run(
+    library, template: list[str], exit_code: int
+) -> None:
+    before = logger_state()
+
+    result = invoke(LoggingClient([]), *fill(template, library(1)))
+
+    assert result.exit_code == exit_code
+    assert logger_state() == before
+    # Nothing leaks into the next run in the same process.
+    quiet_again = run(library(1), LoggingClient([]))
+    assert "listing fixture" not in quiet_again.stderr
+    assert logger_state() == before
+
+
+def test_a_child_logger_with_its_own_level_follows_verbosity(library) -> None:
+    """A child's own level bypasses its parent's, so the handler has to gate too."""
+    child = logging.getLogger("ffsubsync.leveled")
+
+    class ChildClient(StubClient):
+        def get_files(self, entry_id):
+            child.error("child detail")
+            return super().get_files(entry_id)
+
+    child.setLevel(logging.ERROR)
+    try:
+        shown = {
+            flags: "child detail" in run(library(1), ChildClient([]), *flags).stderr
+            for flags in ((), ("-q",), ("-v",))
+        }
+    finally:
+        child.setLevel(logging.NOTSET)
+
+    assert shown == {(): False, ("-q",): False, ("-v",): True}
+
+
+def test_a_flag_in_a_bare_subcommand_leaves_logging_alone(library) -> None:
+    """Only the root command starts logging; without it -v has nothing to raise."""
+    before = logger_state()
+
+    result = runner.invoke(
+        app,
+        ["--id", "1", str(library(1)), "-v"],
+        obj=state(LoggingClient([])),
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert "[missing]" in result.stderr
+    assert "listing fixture" not in result.stderr
+    assert logger_state() == before
+
+
+@pytest.mark.parametrize(
+    "template, exit_code, message",
+    [
+        (["-v", "nosuch"], 2, "No such command"),
+        (["-v"], 2, "Missing command"),
+        (["-v", "download", "--id", "1", "DIR"], 1, "JIMAKU_API_KEY"),
+        (["download", "--id", "1", "DIR", "-v"], 1, "JIMAKU_API_KEY"),
+    ],
+)
+def test_a_missing_key_does_not_mask_usage_errors(
+    library, template: list[str], exit_code: int, message: str
+) -> None:
+    result = invoke(StubClient([]), *fill(template, library(1)), key="")
+
+    assert result.exit_code == exit_code
+    assert message in result.stderr
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize("command", [(), ("download",), ("search",)])
+def test_help_lists_the_global_options_in_their_own_panel(command: tuple[str, ...]) -> None:
+    result = invoke(StubClient(), *command, "--help")
+
+    assert result.exit_code == 0, result.stderr
+    other_panels, global_panel = result.stdout.split("Global options", 1)
+    for option in ("--quiet", "-q", "--verbose", "-v"):
+        assert option in global_panel
+    assert "--quiet" not in other_panels and "--verbose" not in other_panels

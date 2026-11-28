@@ -16,6 +16,17 @@ interactively must be expressible as flags; search preferences may come from per
 
 The root command and both subcommands accept `--help` / `-h`.
 
+### Global options
+
+`--quiet` / `-q` and `--verbose` / `-v` belong to the root command and to every subcommand. They
+are accepted before or after the subcommand name and are listed under a "Global options" panel in
+every help page.
+
+| Flag | Behavior |
+|---|---|
+| `--quiet` / `-q` | Show only downloads, their basic processing results, and errors. Skipped/missing-only runs stay silent. |
+| `--verbose` / `-v` | Add diagnostic logs. `download` also logs a traceback for each failure it catches. |
+
 ### `jimaku download [DIRECTORY]`
 
 The core command. Walks the video files in a directory (default `.`), determines each one's
@@ -33,8 +44,6 @@ already have a subtitle are left alone. Non-interactive and safe to re-run.
 | `--overwrite` | Re-download episodes that already have subtitles. |
 | `--sync` / `-s` | Time-align the subtitle against the video's audio, with ffsubsync. |
 | `--ffsubsync-args ARGS` | One quoted string of extra ffsubsync options, split with `shlex.split()` (never run by a shell) and appended after Jimaku's own video, input and output operands. Ignored without `--sync`. Not validated: the user is responsible for what it contains. |
-| `--quiet` / `-q` | Show only downloads, their basic processing results, and errors. Skipped/missing-only runs stay silent. |
-| `--verbose` / `-v` | Add diagnostic logs and caught-failure tracebacks. |
 
 ### `jimaku search [DIRECTORY]`
 
@@ -116,6 +125,10 @@ Immediate execution still passes every resolved setting directly
 to `download`, including false values. Selecting a file chooses its release, not an exact file or
 extension; `--prefer-format` controls ranking within that release.
 
+Verbosity is not a handling option. `search` accepts the global flags: `--verbose` shows
+diagnostics during the search itself, `--quiet` leaves search's own prompts alone, and both reach
+a `--download` run through the shared state. Neither is ever written into the emitted command.
+
 | Flag | Behavior |
 |---|---|
 | `--anime` / `--no-anime` | Restrict results to anime entries. On by default, because jimaku searches anime and live action separately. |
@@ -164,7 +177,8 @@ work, unless an explicit CLI value overrides them. Boolean values accept `true`/
 and `false`/`0`/`no`/`off`, case-insensitively. Use `env -u VARIABLE jimaku search .` to ignore
 one preference for an invocation.
 
-Download's built-in option defaults live as `DEFAULT_*` constants at the top of `download.py`.
+Download's built-in option defaults live as `DEFAULT_*` constants at the top of `download.py`;
+verbosity is global and has none.
 Search imports the shared handling defaults; command emission compares resolved
 values against those same constants, including emitting negative flags for false overrides of
 true defaults. The matcher's format default uses the same constant. Search-only defaults remain
@@ -274,14 +288,24 @@ remain visible in quiet mode.
 | Default | All outcomes and available alignment offset/scale |
 | `-v` / `--verbose` | Also Jimaku requests/statuses, ffsubsync logs, and caught-failure tracebacks |
 
-Both flags are booleans and belong to `download`. Combining quiet and verbose
-is a usage error (exit 2), rejected before file discovery or API
-requests. The root command's API-key prerequisite still applies. Verbosity never
+Both flags are booleans and are global. `state.py` defines the `Quiet` and `Verbose` options
+once; the root callback and every command declare them, and a new command needs only those two
+parameters and `ctx.obj`. `ctx.obj` is a `State` holding the client, `quiet` and `verbose`. The
+root callback builds it from its own flags and starts the diagnostic session. A flag given after
+the subcommand is folded in by its option callback, which for `--verbose` also raises the logging
+level. Option callbacks only update a state that already exists: a context whose parsing fails is
+never closed, so they must not open or build anything. No command calls a setup function.
+
+Combining quiet and verbose, in any positions, is a usage error (exit 2), rejected before file
+discovery or API requests. The root command's API-key prerequisite still applies. Verbosity never
 changes which files are processed.
 
 `Reporter` in `output.py` takes named `quiet` and `verbose` booleans and owns outcome
-counts and formatting. Diagnostic logging is enabled with a `verbose` boolean;
-there are no numeric reporting levels. Outcomes are plain strings:
+counts and formatting. Diagnostic logging is a logging level: the session installs one
+stderr handler on the three namespaces, silent by default and `DEBUG` with `--verbose`, and
+`set_log_level` changes a running session and does nothing without one. The handler carries the
+level as well as the loggers, because a child logger with its own level bypasses its parent's.
+There are no numeric reporting levels. Outcomes are plain strings:
 `download`, `skip`, `missing`, and `failed`. Summaries use the same visible outcomes as
 individual lines, preserving order and zero counts once anything visible happened.
 Counts describe operations: a saved subtitle with failed alignment counts as one download

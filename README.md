@@ -163,8 +163,11 @@ Replace the example values; `command -v jimaku` gives the executable path. Make
 `JIMAKU_API_KEY` available in cron's execution environment, and FFmpeg available on
 `PATH` if aligning.
 
-`--quiet` / `-q` shows downloads and errors; skipped/missing-only runs stay silent.
-`--verbose` / `-v` adds diagnostics and cannot be combined with quiet mode.
+`--quiet` / `-q` and `--verbose` / `-v` are global options: they work before or after
+the subcommand (`jimaku -q download ...` or `jimaku download ... -q`). Quiet shows
+downloads and errors; skipped/missing-only runs stay silent. Verbose adds diagnostics
+and cannot be combined with quiet mode. `search` accepts both, passes them on to a
+`--download` run, and never writes them into the command it prints.
 Download output goes to stderr. Failures exit nonzero; missing subtitles alone do
 not fail the run.
 

@@ -1,6 +1,7 @@
 """The setup wizard emits a reproducible command, not subtitle downloads."""
 
 import argparse
+import logging
 import os
 import re
 import shlex
@@ -19,6 +20,8 @@ from jimaku_cli import cli, postprocess
 from jimaku_cli.api import Entry, EntryFlags, FileEntry, JimakuError
 from jimaku_cli.download import match
 from jimaku_cli.search import app, choose, release_pattern
+
+from .helpers import state
 
 
 @pytest.fixture(autouse=True)
@@ -128,7 +131,7 @@ def test_search_selects_an_entry_with_fzf(
         return subprocess.CompletedProcess(args, 0, stdout=(row + "\n").encode("utf-8"))
 
     monkeypatch.setattr("jimaku_cli.search.subprocess.run", select)
-    result = CliRunner().invoke(app, [str(tmp_path)], obj=client, input="")
+    result = CliRunner().invoke(app, [str(tmp_path)], obj=state(client), input="")
 
     assert result.exit_code == 0, result.stderr
     assert client.listed == [99]
@@ -153,7 +156,7 @@ def test_search_selects_multiple_releases_in_mark_order(tmp_path: Path) -> None:
     ])
 
     result = CliRunner().invoke(
-        app, [str(tmp_path)], obj=client, input="1\n2 1\n1\n"
+        app, [str(tmp_path)], obj=state(client), input="1\n2 1\n1\n"
     )
 
     assert result.exit_code == 0, result.stderr
@@ -175,7 +178,7 @@ def test_esc_at_a_later_release_prompt_restarts_from_entry_selection(tmp_path: P
     client.entries.append(Entry(99, "Other Show", "2026-01-01T00:00:00Z"))
 
     result = CliRunner().invoke(
-        app, [str(tmp_path)], obj=client, input="1\n1\nesc\n2\n2\n1\n",
+        app, [str(tmp_path)], obj=state(client), input="1\n1\nesc\n2\n2\n1\n",
         catch_exceptions=False,
     )
 
@@ -198,7 +201,7 @@ def test_ctrl_x_finishes_with_earlier_releases(tmp_path: Path) -> None:
     ])
 
     result = CliRunner().invoke(
-        app, [str(tmp_path)], obj=client, input="1\n1\nctrl-x\n", catch_exceptions=False
+        app, [str(tmp_path)], obj=state(client), input="1\n1\nctrl-x\n", catch_exceptions=False
     )
 
     assert result.exit_code == 0, result.stderr
@@ -255,7 +258,7 @@ def test_search_accumulates_releases_in_episode_order(tmp_path):
     ])
 
     result = CliRunner().invoke(
-        app, [str(tmp_path)], obj=client, input="1\n1\n1\n", catch_exceptions=False
+        app, [str(tmp_path)], obj=state(client), input="1\n1\n1\n", catch_exceptions=False
     )
 
     assert result.exit_code == 0, result.stderr
@@ -283,7 +286,7 @@ def test_search_uses_genre_specific_primary_title(
 
     result = CliRunner().invoke(
         app, [str(tmp_path), "--anime" if anime else "--no-anime"],
-        obj=client, input="1\n1\n", catch_exceptions=False,
+        obj=state(client), input="1\n1\n", catch_exceptions=False,
     )
 
     assert result.exit_code == 0, result.stderr
@@ -317,7 +320,7 @@ def test_search_retries_other_parser_after_empty_result(
     monkeypatch.setattr(client, "search_entries", search_entries)
     result = CliRunner().invoke(
         app, [str(tmp_path), "--anime" if anime else "--no-anime"],
-        obj=client, input="1\n1\n", catch_exceptions=False,
+        obj=state(client), input="1\n1\n", catch_exceptions=False,
     )
 
     assert result.exit_code == 0, result.stderr
@@ -341,7 +344,7 @@ def test_search_prompts_for_a_title_after_both_parsers_fail(
     monkeypatch.setattr(client, "search_entries", search_entries)
     result = CliRunner().invoke(
         app, [str(tmp_path), "--anime" if anime else "--no-anime"],
-        obj=client, input="   \nStill wrong\nCorrect title\n1\n1\n",
+        obj=state(client), input="   \nStill wrong\nCorrect title\n1\n1\n",
         catch_exceptions=False,
     )
 
@@ -381,7 +384,7 @@ def test_search_api_errors_stop_instead_of_trying_another_query(
 
     monkeypatch.setattr(client, "search_entries", search_entries)
     result = CliRunner().invoke(
-        app, [str(tmp_path), "--download"], obj=client, input="Manual title\n",
+        app, [str(tmp_path), "--download"], obj=state(client), input="Manual title\n",
     )
 
     assert result.exit_code == 1
@@ -406,7 +409,7 @@ def test_manual_retry_api_failure_emits_no_command_or_download(
 
     monkeypatch.setattr(client, "search_entries", search_entries)
     result = CliRunner().invoke(
-        app, [str(tmp_path), "--download"], obj=client,
+        app, [str(tmp_path), "--download"], obj=state(client),
         input="ctrl-r\nManual title\nAnother title\n",
     )
 
@@ -427,7 +430,7 @@ def test_cancelling_manual_title_search_emits_nothing(
 
     result = CliRunner().invoke(
         app, [str(tmp_path), "--download" if run_download else "--no-download"],
-        obj=client, input="Manual title\n",
+        obj=state(client), input="Manual title\n",
     )
 
     assert result.exit_code == 1
@@ -449,7 +452,7 @@ def test_search_uses_guessit_when_anitopy_has_no_title(
     monkeypatch.setattr("jimaku_cli.search.anitopy.parse", lambda name: {"episode_number": "01"})
 
     result = CliRunner().invoke(
-        app, [str(tmp_path)], obj=client, input="1\n1\n", catch_exceptions=False
+        app, [str(tmp_path)], obj=state(client), input="1\n1\n", catch_exceptions=False
     )
 
     assert result.exit_code == 0, result.stderr
@@ -467,7 +470,7 @@ def test_search_rejects_unusable_titles_before_api_calls(
     client = SearchClient([])
     monkeypatch.setattr("jimaku_cli.search.anitopy.parse", lambda name: {"anime_title": title})
 
-    result = CliRunner().invoke(app, [str(tmp_path)], obj=client)
+    result = CliRunner().invoke(app, [str(tmp_path)], obj=state(client))
 
     assert result.exit_code == 1
     assert result.stdout == ""
@@ -486,7 +489,7 @@ def test_search_recovers_with_manual_title_when_parsing_fails(
     )
 
     result = CliRunner().invoke(
-        app, [str(tmp_path)], obj=client, input="Show\n1\n1\n",
+        app, [str(tmp_path)], obj=state(client), input="Show\n1\n1\n",
         catch_exceptions=False,
     )
 
@@ -507,7 +510,7 @@ def test_empty_results_suggest_live_action_only_for_anime_search(
     client.entries = []
 
     result = CliRunner().invoke(
-        app, [str(tmp_path), "--anime" if anime else "--no-anime"], obj=client
+        app, [str(tmp_path), "--anime" if anime else "--no-anime"], obj=state(client)
     )
 
     assert result.exit_code == 1
@@ -525,7 +528,7 @@ def test_unknown_release_becomes_an_episode_independent_regex(tmp_path):
     client = SearchClient([first, second])
 
     result = CliRunner().invoke(
-        app, [str(tmp_path)], obj=client, input="1\n1\n"
+        app, [str(tmp_path)], obj=state(client), input="1\n1\n"
     )
 
     assert result.exit_code == 0, result.stderr
@@ -609,7 +612,7 @@ def test_search_passes_handling_options_to_the_emitted_command(tmp_path, enabled
 
     result = CliRunner().invoke(
         app, [str(directory), "--no-anime", "--prefer-format", "ASS", *flags],
-        obj=client, input="2\n1\n", catch_exceptions=False,
+        obj=state(client), input="2\n1\n", catch_exceptions=False,
     )
 
     assert result.exit_code == 0, result.stderr
@@ -641,7 +644,7 @@ def test_unusable_search_input_reports_an_error_without_a_command(tmp_path, case
             (directory / "not-a-video.txt").touch()
             (directory / "not-a-file.mkv").mkdir()
 
-    result = CliRunner().invoke(app, [str(directory)], obj=client)
+    result = CliRunner().invoke(app, [str(directory)], obj=state(client))
 
     assert result.exit_code in (1, 2)
     assert result.stdout == ""
@@ -664,7 +667,7 @@ def test_missing_subtitles_are_reported_without_prompting(tmp_path, empty_only):
     ])
 
     result = CliRunner().invoke(
-        app, [str(tmp_path)], obj=client, input="1\n1\n", catch_exceptions=False
+        app, [str(tmp_path)], obj=state(client), input="1\n1\n", catch_exceptions=False
     )
 
     assert "error: Show - 01.mkv: no subtitles available" in result.stderr
@@ -685,7 +688,7 @@ def test_listing_failure_exits_before_any_prompt(tmp_path, error):
     (tmp_path / "Show - 01.mkv").touch()
     client = SearchClient(error)
 
-    result = CliRunner().invoke(app, [str(tmp_path)], obj=client, input="1\n")
+    result = CliRunner().invoke(app, [str(tmp_path)], obj=state(client), input="1\n")
 
     assert result.exit_code == 1
     assert result.stdout == ""
@@ -700,7 +703,7 @@ def test_directory_read_failure_is_reported_on_stderr(tmp_path, monkeypatch):
 
     monkeypatch.setattr(Path, "iterdir", unreadable)
     client = SearchClient([])
-    result = CliRunner().invoke(app, [str(tmp_path)], obj=client)
+    result = CliRunner().invoke(app, [str(tmp_path)], obj=state(client))
 
     assert result.exit_code == 1
     assert result.stdout == ""
@@ -712,7 +715,7 @@ def test_unreadable_episode_is_not_treated_as_a_movie(tmp_path):
     (tmp_path / "Show.S01.mkv").touch()
     client = SearchClient([subtitle("[Group] Show - 01.srt")])
 
-    result = CliRunner().invoke(app, [str(tmp_path)], obj=client, input="1\n1\n")
+    result = CliRunner().invoke(app, [str(tmp_path)], obj=state(client), input="1\n1\n")
 
     assert result.exit_code == 1
     assert result.stdout == ""
@@ -725,7 +728,7 @@ def test_movie_search_defaults_to_current_directory(tmp_path, monkeypatch):
     (tmp_path / "A Silent Voice.MKV").touch()
     client = SearchClient([subtitle("A Silent Voice.srt")])
 
-    result = CliRunner().invoke(app, [], obj=client, input="1\n1\n", catch_exceptions=False)
+    result = CliRunner().invoke(app, [], obj=state(client), input="1\n1\n", catch_exceptions=False)
 
     assert result.exit_code == 0, result.stderr
     assert client.searched == [("A Silent Voice", True)]
@@ -743,7 +746,7 @@ def test_numberless_videos_follow_numbered_episodes(tmp_path):
         subtitle("[Group] Movie.srt"),
     ])
 
-    result = CliRunner().invoke(app, [str(tmp_path)], obj=client, input="1\n1\n")
+    result = CliRunner().invoke(app, [str(tmp_path)], obj=state(client), input="1\n1\n")
 
     assert result.exit_code == 0, result.stderr
     assert client.searched == [("Show", True)]
@@ -762,7 +765,7 @@ def test_cancelled_search_leaves_stdout_empty(
         subtitle("[Second] Show - 02.srt"),
     ])
 
-    result = CliRunner().invoke(app, [str(tmp_path), *flags], obj=client, input=answers)
+    result = CliRunner().invoke(app, [str(tmp_path), *flags], obj=state(client), input=answers)
 
     assert result.exit_code == 1
     assert result.stdout == ""
@@ -824,7 +827,7 @@ def test_fzf_launch_failure_is_reported_without_a_command(
         raise FileNotFoundError("fzf executable missing")
 
     monkeypatch.setattr("jimaku_cli.search.subprocess.run", unavailable)
-    result = CliRunner().invoke(app, [str(tmp_path), "--download"], obj=client)
+    result = CliRunner().invoke(app, [str(tmp_path), "--download"], obj=state(client))
 
     assert result.exit_code == 1
     assert result.stdout == ""
@@ -843,7 +846,7 @@ def test_unsuccessful_fzf_selection_aborts_without_a_command(
 
     monkeypatch.setattr("jimaku_cli.search.subprocess.run", no_match)
 
-    result = CliRunner().invoke(app, [str(tmp_path)], obj=client)
+    result = CliRunner().invoke(app, [str(tmp_path)], obj=state(client))
 
     assert result.exit_code == 1
     assert result.stdout == ""
@@ -1006,7 +1009,7 @@ def test_cli_options_override_invalid_search_environment(
 def test_invalid_options_are_rejected_before_searching(tmp_path, flags):
     client = SearchClient([])
 
-    result = CliRunner().invoke(app, [str(tmp_path), *flags], obj=client)
+    result = CliRunner().invoke(app, [str(tmp_path), *flags], obj=state(client))
 
     assert result.exit_code == 2
     assert result.stdout == ""
@@ -1021,7 +1024,7 @@ def test_api_labels_cannot_inject_terminal_control_characters(tmp_path):
     ])
     client.entries = [Entry(42, "Show\n\x1b[31m", "2026-01-01T00:00:00Z")]
 
-    result = CliRunner().invoke(app, [str(tmp_path)], obj=client, input="1\n1\n")
+    result = CliRunner().invoke(app, [str(tmp_path)], obj=state(client), input="1\n1\n")
 
     assert result.exit_code == 0, result.stderr
     assert r"Show\n\x1b[31m" in result.stderr
@@ -1038,7 +1041,7 @@ def test_emitted_command_preserves_ansi_directory(tmp_path):
     client.entries = [Entry(42, directory.name, "2026-01-01T00:00:00Z")]
 
     result = CliRunner().invoke(
-        app, [str(directory)], obj=client, input="1\n1\n", catch_exceptions=False
+        app, [str(directory)], obj=state(client), input="1\n1\n", catch_exceptions=False
     )
 
     assert result.exit_code == 0, result.stderr
@@ -1178,7 +1181,7 @@ def test_search_can_download_after_selecting_releases(
     result = CliRunner().invoke(
         app,
         [str(tmp_path), *flags],
-        obj=client, input="1\n1\n", catch_exceptions=False,
+        obj=state(client), input="1\n1\n", catch_exceptions=False,
     )
 
     assert result.exit_code == 0, result.stderr
@@ -1201,7 +1204,7 @@ def test_search_download_opt_out_only_emits_the_command(
     client = SearchClient([subtitle("[Group] Show - 01.srt")])
 
     result = CliRunner().invoke(
-        app, [str(tmp_path), *flags], obj=client, input="1\n1\n", catch_exceptions=False
+        app, [str(tmp_path), *flags], obj=state(client), input="1\n1\n", catch_exceptions=False
     )
 
     assert result.exit_code == 0, result.stderr
@@ -1224,7 +1227,7 @@ def test_search_propagates_download_failure(
 
     monkeypatch.setattr(client, "download_file", fail_transfer)
     result = CliRunner().invoke(
-        app, [str(tmp_path), "--download"], obj=client,
+        app, [str(tmp_path), "--download"], obj=state(client),
         input="1\n1\n", catch_exceptions=False,
     )
 
@@ -1307,7 +1310,7 @@ def test_ffsubsync_args_are_omitted_when_blank_or_not_syncing(
 
     result = CliRunner().invoke(
         app, [str(tmp_path), *flags],
-        obj=client, input="1\n1\n", catch_exceptions=False,
+        obj=state(client), input="1\n1\n", catch_exceptions=False,
     )
 
     assert result.exit_code == 0, result.stderr
@@ -1315,3 +1318,72 @@ def test_ffsubsync_args_are_omitted_when_blank_or_not_syncing(
         "jimaku", "download", str(tmp_path.resolve()), "--id", "42", "--release", "Group",
         *expected,
     ]
+
+
+class LoggingSearchClient(SearchClient):
+    """Logs the way the real client does, so diagnostics have something to show."""
+
+    def get_files(self, entry_id: int) -> list[FileEntry]:
+        logging.getLogger("jimaku_cli.api").debug("listing fixture")
+        return super().get_files(entry_id)
+
+
+def test_search_verbosity_never_reaches_the_command_payload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "Show - 01.mkv").touch()
+    client = LoggingSearchClient([subtitle("[Group] Show - 01.srt")])
+    monkeypatch.setenv("JIMAKU_API_KEY", "fixture-key")
+    monkeypatch.setattr(cli, "JimakuClient", lambda **kwargs: client)
+    runner = CliRunner()
+    directory = str(tmp_path)
+
+    plain = runner.invoke(
+        cli.app, ["search", directory], input="1\n1\n", catch_exceptions=False
+    )
+
+    assert plain.exit_code == 0, plain.stderr
+    assert "listing fixture" not in plain.stderr
+    assert "--quiet" not in plain.stdout and "--verbose" not in plain.stdout
+    for args in (
+        ["-v", "search", directory],
+        ["search", "-v", directory],
+        ["search", directory, "--verbose"],
+        ["-q", "search", directory],
+        ["search", directory, "--quiet"],
+    ):
+        result = runner.invoke(cli.app, args, input="1\n1\n", catch_exceptions=False)
+        assert result.exit_code == 0, result.stderr
+        assert result.stdout == plain.stdout
+        verbose = "-v" in args or "--verbose" in args
+        assert result.stderr.count("listing fixture") == (1 if verbose else 0)
+
+
+@pytest.mark.parametrize("flag", ["-q", "-v"])
+@pytest.mark.parametrize("before_subcommand", [True, False])
+def test_search_download_runs_at_the_verbosity_search_was_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: str, before_subcommand: bool
+) -> None:
+    for episode in (1, 2):
+        (tmp_path / f"Show - {episode:02d}.mkv").touch()
+    client = LoggingSearchClient([subtitle("[Group] Show - 01.srt")])
+
+    def save_subtitle(_url: str, destination: Path) -> None:
+        _ = destination.write_bytes(b"fixture")
+
+    monkeypatch.setattr(client, "download_file", save_subtitle)
+    monkeypatch.setenv("JIMAKU_API_KEY", "fixture-key")
+    monkeypatch.setattr(cli, "JimakuClient", lambda **kwargs: client)
+    command = ["search", str(tmp_path), "--download"]
+    args = [flag, *command] if before_subcommand else [*command, flag]
+
+    result = CliRunner().invoke(cli.app, args, input="1\n1\n", catch_exceptions=False)
+
+    assert result.exit_code == 0, result.stderr
+    assert (tmp_path / "[Group] Show - 01.srt").read_bytes() == b"fixture"
+    assert "[download]" in result.stderr
+    # Episode 2 has no subtitle; the download reports that unless it is quiet.
+    assert ("[missing]" in result.stderr) == (flag == "-v")
+    # Search lists the entry and so does the download it runs: each is logged once.
+    assert result.stderr.count("listing fixture") == (2 if flag == "-v" else 0)
+    assert "--quiet" not in result.stdout and "--verbose" not in result.stdout

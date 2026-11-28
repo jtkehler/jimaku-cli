@@ -21,16 +21,15 @@ from .download import (
     DEFAULT_FFSUBSYNC_ARGS,
     DEFAULT_OVERWRITE,
     DEFAULT_PREFER_FORMAT,
-    DEFAULT_QUIET,
     DEFAULT_RENAME,
     DEFAULT_SYNC,
-    DEFAULT_VERBOSE,
     VIDEO_EXTS,
     download,
     filter_release,
 )
 from .output import inline, log_error
 from .parser import Listing, is_episode_type, parse_episode, parse_release
+from .state import Quiet, State, Verbose
 
 app = typer.Typer()
 
@@ -112,9 +111,12 @@ def search(
             help="Extra ffsubsync options as one quoted string; used only with --sync.",
         ),
     ] = DEFAULT_FFSUBSYNC_ARGS,
+    quiet: Quiet = False,
+    verbose: Verbose = False,
 ) -> None:
     """Choose an entry and releases; print a download command and optionally run it."""
-    client: JimakuClient = ctx.obj
+    state: State = ctx.obj
+    client = state.client
     try:
         videos: list[tuple[Path, int | None]] = [
             (path, parse_episode(path.name))
@@ -193,8 +195,6 @@ def search(
             overwrite=overwrite,
             sync=sync,
             ffsubsync_args=ffsubsync_args,
-            quiet=DEFAULT_QUIET,
-            verbose=DEFAULT_VERBOSE,
         )
 
 

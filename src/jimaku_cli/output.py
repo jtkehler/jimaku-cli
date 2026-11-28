@@ -23,6 +23,12 @@ _OUTCOMES: dict[Outcome, tuple[str, str | None]] = {
 }
 _TAG_WIDTH = len("[download]")
 
+LOG_NAMESPACES = ("jimaku_cli", "ffsubsync", "srt")
+_SILENT = logging.CRITICAL + 1
+# The running diagnostic session's handler, so a level change outside a session
+# (which nothing would restore) has no effect.
+_session: logging.Handler | None = None
+
 
 def inline(value: str) -> str:
     """Keep filenames and messages on one terminal line."""
@@ -124,21 +130,34 @@ class _DiagnosticFormatter(logging.Formatter):
         return "\n".join(inline(line) for line in message.splitlines())
 
 
+def set_log_level(level: int) -> None:
+    """Set what the running diagnostic session shows; without one there is nothing to set."""
+    if _session is None:
+        return
+    # The handler gates too: a child logger with its own level bypasses its parent's.
+    _session.setLevel(level)
+    for name in LOG_NAMESPACES:
+        logging.getLogger(name).setLevel(level)
+
+
 @contextmanager
 def diagnostic_session(*, verbose: bool = False, api_key: str = "") -> Generator[None]:
     """Configure only our three logging namespaces for this command."""
-    handler = logging.StreamHandler() if verbose else logging.NullHandler()
+    global _session
+    handler = logging.StreamHandler()
     handler.setFormatter(_DiagnosticFormatter(api_key))
     previous: list[tuple[logging.Logger, int, list[logging.Handler], bool]] = []
-    for name in ("jimaku_cli", "ffsubsync", "srt"):
+    for name in LOG_NAMESPACES:
         logger = logging.getLogger(name)
         previous.append((logger, logger.level, logger.handlers, logger.propagate))
         logger.handlers = [handler]
         logger.propagate = False
-        logger.setLevel(logging.DEBUG if verbose else logging.WARNING)
+    outer, _session = _session, handler
+    set_log_level(logging.DEBUG if verbose else _SILENT)
     try:
         yield
     finally:
+        _session = outer
         for logger, level, handlers, propagate in previous:
             logger.handlers = handlers
             logger.propagate = propagate

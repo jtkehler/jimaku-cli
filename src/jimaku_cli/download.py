@@ -6,9 +6,10 @@ from typing import Annotated, Literal
 import typer
 
 from . import postprocess
-from .api import TRANSFER_ERRORS, FileEntry, JimakuClient
-from .output import Reporter, diagnostic_session, log_error
+from .api import TRANSFER_ERRORS, FileEntry
+from .output import Reporter, log_error
 from .parser import Listing, is_episode_type, parse_episode, parse_release
+from .state import Quiet, State, Verbose
 
 logger = logging.getLogger(__name__)
 
@@ -24,8 +25,6 @@ DEFAULT_RENAME = False
 DEFAULT_OVERWRITE = False
 DEFAULT_SYNC = False
 DEFAULT_FFSUBSYNC_ARGS = ""
-DEFAULT_QUIET = False
-DEFAULT_VERBOSE = False
 
 app = typer.Typer()
 
@@ -96,29 +95,13 @@ def download(
             help="Download all matching subtitle files. When disabled, only the best match is downloaded",
         ),
     ] = DEFAULT_DOWNLOAD_ALL,
-    quiet: Annotated[
-        bool,
-        typer.Option(
-            "--quiet",
-            "-q",
-            help="Show only downloads, their basic processing results, and errors.",
-        ),
-    ] = DEFAULT_QUIET,
-    verbose: Annotated[
-        bool,
-        typer.Option(
-            "--verbose",
-            "-v",
-            help="Add diagnostic logs and tracebacks for caught failures.",
-        ),
-    ] = DEFAULT_VERBOSE,
+    quiet: Quiet = False,
+    verbose: Verbose = False,
 ):
     """Download subtitles for the video files in a directory."""
-    if quiet and verbose:
-        raise typer.BadParameter("--quiet/-q cannot be combined with --verbose/-v.")
-    client: JimakuClient = ctx.obj
-    reporter = Reporter(quiet=quiet, verbose=verbose)
-    ctx.with_resource(diagnostic_session(verbose=verbose, api_key=client.api_key))
+    state: State = ctx.obj
+    client = state.client
+    reporter = Reporter(quiet=state.quiet, verbose=state.verbose)
 
     directory = directory.expanduser()
     if not directory.is_dir():
