@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from .test_search_fzf import ANSI_CSI, TIMEOUT, TerminalSession
+from .test_search_fzf import ANSI_CSI, TIMEOUT, TerminalSession, isolated_environment
 
 if TYPE_CHECKING or os.name == "posix":
     import fcntl
@@ -126,26 +126,10 @@ class Child:
 
 @pytest.fixture
 def child(tmp_path: Path) -> Child:
-    """Do not inherit user credentials, config, color settings, or shell hooks."""
-    home = tmp_path / "home"
-    home.mkdir()
     videos = tmp_path / "videos"
     videos.mkdir()
     (videos / "Show - 01.mkv").touch()
-    environment = {
-        "HOME": str(home),
-        "XDG_CONFIG_HOME": str(home / ".config"),
-        "PATH": os.defpath,
-        "TERM": "xterm-256color",
-        "LANG": "C.UTF-8",
-        "LC_ALL": "C.UTF-8",
-        "PYTHONIOENCODING": "utf-8",
-        "PYTHONUNBUFFERED": "1",
-        "JIMAKU_API_KEY": "fixture-api-key",
-        "FZF_DEFAULT_OPTS": "",
-        "FZF_DEFAULT_COMMAND": "",
-    }
-    return Child(environment, videos)
+    return Child(isolated_environment(tmp_path), videos)
 
 
 def replay(output: bytes) -> tuple[list[str], bool]:

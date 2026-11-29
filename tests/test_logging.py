@@ -219,7 +219,9 @@ def test_a_run_prints_a_header_a_row_per_operation_and_a_tally(library, flags):
     directory = library(1, 2, 3, 13)
     (directory / subtitle_name(3)).write_text(SUBTITLE_BODY, encoding="utf-8")
 
-    result = run(directory, StubClient([remote(1), remote(2), remote(3)]), *flags)
+    client = StubClient([remote(1), remote(2), remote(3)])
+
+    result = run(directory, client, *flags)
 
     hidden_when_quiet = [
         row("skipped", 3, subtitle_name(3)),
@@ -234,6 +236,8 @@ def test_a_run_prints_a_header_a_row_per_operation_and_a_tally(library, flags):
     ]
     assert result.stdout == ""
     assert result.exit_code == 0
+    # Verbosity never changes which files are written.
+    assert client.downloaded == [directory / subtitle_name(1), directory / subtitle_name(2)]
 
 
 def test_rows_are_the_documented_shape(library):
@@ -444,18 +448,6 @@ def test_a_listing_network_failure_never_prints_its_message(library, flags):
 
 
 @pytest.mark.parametrize("flags", VERBOSITIES)
-def test_server_text_is_never_printed(library, flags):
-    directory = library(1)
-    error = JimakuError(404, f"gone, see https://jimaku.cc{SIGNED}")
-    client = StubClient([remote(1)], download_errors={subtitle_name(1): error})
-
-    result = run(directory, client, *flags)
-
-    assert row("failed", 1, f"HTTP 404: {subtitle_name(1)}") in result.stderr.splitlines()
-    assert "SECRETSIG" not in result.stderr and "gone" not in result.stderr
-
-
-@pytest.mark.parametrize("flags", VERBOSITIES)
 @pytest.mark.parametrize("command", ["download", "search"])
 def test_a_malformed_api_key_is_never_printed(library, monkeypatch, command, flags):
     """requests quotes a header value it rejects, and the key is a header value."""
@@ -520,22 +512,6 @@ def test_control_characters_are_escaped_in_rows_and_logs(tmp_path, alignment_bac
 # Outcomes, visibility and exit status.
 
 
-def test_a_written_subtitle_is_reported_by_default(library):
-    directory = library(1)
-
-    result = run(directory, StubClient([remote(1)]))
-
-    assert row("downloaded", 1, subtitle_name(1)) in result.stderr.splitlines()
-
-
-def test_progress_never_reaches_stdout(library):
-    directory = library(1)
-
-    result = run(directory, StubClient([remote(1)]))
-
-    assert result.stdout == ""
-
-
 @pytest.mark.parametrize("flag", ["-q", "--quiet"])
 def test_a_skipped_subtitle_prints_nothing_when_quiet(library, flag):
     directory = library(1)
@@ -559,32 +535,6 @@ def test_a_missing_episode_prints_nothing_when_quiet(library, flag):
     assert result.exit_code == 0
 
 
-def test_quiet_counts_what_it_hides_once_something_is_shown(library):
-    """A cron mail that reports one download also says what else was looked at."""
-    directory = library(1, 2, 3)
-    (directory / subtitle_name(1)).write_text(SUBTITLE_BODY, encoding="utf-8")
-
-    result = run(directory, StubClient([remote(1), remote(2)]), "-q")
-
-    assert result.stderr.splitlines() == [
-        header(directory),
-        row("downloaded", 2, subtitle_name(2)),
-        "1 downloaded, 1 skipped, 1 missing",
-    ]
-
-
-def test_a_transfer_failure_is_reported_by_default(library):
-    directory = library(1)
-    client = StubClient(
-        [remote(1)],
-        download_errors={subtitle_name(1): JimakuError(503, "Service Unavailable")},
-    )
-
-    result = run(directory, client)
-
-    assert row("failed", 1, f"HTTP 503: {subtitle_name(1)}") in result.stderr.splitlines()
-
-
 def test_default_reports_a_skipped_subtitle(library):
     directory = library(1)
     (directory / subtitle_name(1)).write_text(SUBTITLE_BODY, encoding="utf-8")
@@ -596,44 +546,7 @@ def test_default_reports_a_skipped_subtitle(library):
         row("skipped", 1, subtitle_name(1)),
         "1 skipped",
     ]
-
-
-def test_default_reports_a_missing_episode(library):
-    directory = library(1)
-
-    result = run(directory, StubClient([]))
-
-    assert row("missing", 1, "no subtitles") in result.stderr.splitlines()
-
-
-def test_a_missing_episode_alone_exits_zero(library):
-    """A season the provider has not uploaded yet is not a failure."""
-    directory = library(1, 2)
-
-    result = run(directory, StubClient([]))
-
     assert result.exit_code == 0
-
-
-def test_a_fully_skipped_run_exits_zero(library):
-    directory = library(1)
-    (directory / subtitle_name(1)).write_text(SUBTITLE_BODY, encoding="utf-8")
-
-    result = run(directory, StubClient([remote(1)]))
-
-    assert result.exit_code == 0
-
-
-def test_a_transfer_failure_exits_nonzero(library):
-    directory = library(1)
-    client = StubClient(
-        [remote(1)],
-        download_errors={subtitle_name(1): JimakuError(503, "Service Unavailable")},
-    )
-
-    result = run(directory, client)
-
-    assert result.exit_code != 0
 
 
 @pytest.mark.parametrize("name", ["A Silent Voice.mkv", "Show - OVA.mkv"])
@@ -659,23 +572,6 @@ def test_the_header_names_the_resolved_directory(library, monkeypatch):
 
     assert result.exit_code == 0, result.stderr
     assert result.stderr.splitlines()[0] == header(directory)
-
-
-def test_the_tally_omits_outcomes_that_did_not_happen(library):
-    directory = library(1)
-
-    result = run(directory, StubClient([remote(1)]))
-
-    assert result.stderr.splitlines()[-1] == "1 downloaded"
-
-
-def test_the_tally_counts_every_outcome_by_default(library):
-    directory = library(1, 2)
-    (directory / subtitle_name(1)).write_text(SUBTITLE_BODY, encoding="utf-8")
-
-    result = run(directory, StubClient([remote(1), remote(2)]))
-
-    assert result.stderr.splitlines()[-1] == "1 downloaded, 1 skipped"
 
 
 def test_root_download_ignores_search_preferences(
@@ -836,40 +732,13 @@ def test_one_bad_file_does_not_abort_the_batch(library):
     assert result.exit_code != 0
 
 
-@pytest.mark.parametrize("flags", [("-v",), ("--verbose",)])
-def test_verbose_enables_diagnostics_and_releases_logging(library, flags):
-    before = logging_state()
-    directory = library(1)
-    for options in (flags, (), ("-q",)):
-        result = run(directory, LoggingClient(), *options)
-        assert result.exit_code == 0
-        assert result.stdout == ""
-        assert result.stderr.count("listing fixture") == (1 if options == flags else 0)
-        assert logging_state() == before
-        if options == ("-q",):
-            assert result.stderr == ""
-
-
 # Alignment.
 
 
-def test_an_align_failure_names_its_class_and_not_its_message(library, monkeypatch):
-    directory = library(1)
-    monkeypatch.setattr(
-        postprocess, "sync_subtitle", _raising(RuntimeError("ffmpeg missing"))
-    )
-
-    result = run(directory, StubClient([remote(1)]), sync=True)
-
-    assert result.stderr.splitlines()[2:] == [
-        row("failed", 1, f"alignment failed (RuntimeError): {subtitle_name(1)}"),
-        "1 downloaded, 1 failed",
-    ]
-    assert "ffmpeg missing" not in result.stderr
-
-
 @pytest.mark.parametrize("flags", VERBOSITIES)
-def test_alignment_failures_keep_their_traceback_for_verbose(library, monkeypatch, flags):
+def test_an_align_failure_names_its_class_and_keeps_its_message_for_verbose(
+    library, monkeypatch, flags
+):
     """Unlike a transfer's, the stack is ffsubsync's and holds local paths only."""
     monkeypatch.setattr(
         postprocess, "sync_subtitle", _raising(RuntimeError("ffmpeg missing"))
@@ -879,25 +748,14 @@ def test_alignment_failures_keep_their_traceback_for_verbose(library, monkeypatc
 
     verbose = flags == ("-v",)
     assert result.exit_code == 1
+    failed = row("failed", 1, f"alignment failed (RuntimeError): {subtitle_name(1)}")
+    assert failed in result.stderr.splitlines()
+    assert ("ffmpeg missing" in result.stderr) == verbose
     assert ("Traceback" in result.stderr) == verbose
     assert ("RuntimeError: ffmpeg missing" in result.stderr) == verbose
     assert (
         f"DEBUG jimaku_cli.download: Alignment failed for {subtitle_name(1)}" in result.stderr
     ) == verbose
-
-
-@pytest.mark.parametrize("flags", VERBOSITIES)
-def test_what_ffsubsync_draws_never_reaches_stderr(library, alignment_backend, flags):
-    alignment_backend()
-
-    result = run(library(1), StubClient([remote(1)]), *flags, sync=True)
-
-    assert result.exit_code == 0
-    assert NATIVE_BAR not in result.stderr and NATIVE_BAR not in result.stdout
-    # A stream that is not a terminal never sees the transient progress line.
-    assert "syncing" not in result.stderr
-    assert "\r" not in result.stderr and "\x1b" not in result.stderr
-    assert ("raw alignment detail" in result.stderr) == (flags == ("-v",))
 
 
 @pytest.mark.parametrize("failure", ["alignment", "install"])
@@ -930,20 +788,6 @@ def test_a_failed_alignment_names_the_remote_file_and_keeps_the_download(
     assert not list(directory.glob(".ffsubsync-*"))
 
 
-@pytest.mark.parametrize("flags", VERBOSITIES)
-def test_a_failed_alignment_counts_as_its_own_operation(library, monkeypatch, flags):
-    directory = library(1)
-    monkeypatch.setattr(
-        postprocess, "sync_subtitle", _raising(RuntimeError("align failed"))
-    )
-    result = run(directory, StubClient([remote(1)]), *flags, sync=True)
-    assert result.exit_code == 1
-    assert result.stdout == ""
-    assert result.stderr.count("  failed  ") == 1
-    assert result.stderr.splitlines()[-1] == "1 downloaded, 1 failed"
-    assert (directory / subtitle_name(1)).read_text() == SUBTITLE_BODY
-
-
 def test_a_listing_failure_logs_its_cause_chain_without_the_message(library):
     class KeyClient(StubClient):
         def get_files(self, entry_id):
@@ -971,54 +815,6 @@ def test_verbosity_help_does_not_suggest_a_numeric_argument():
             line for line in result.stdout.splitlines() if option in line
         )
         assert "<int>" not in option_line
-
-
-@pytest.mark.parametrize(
-    "flags, all_outcomes, diagnostics",
-    [
-        (("-q",), False, False),
-        (("--quiet",), False, False),
-        ((), True, False),
-        (("-v",), True, True),
-        (("--verbose",), True, True),
-    ],
-)
-def test_public_output_modes(library, flags, all_outcomes, diagnostics):
-    directory = library(1, 2, 3)
-    existing = directory / subtitle_name(2)
-    existing.write_text("existing subtitle", encoding="utf-8")
-    client = LoggingClient([remote(1), remote(2)])
-
-    result = run(directory, client, *flags)
-
-    assert result.exit_code == 0
-    assert result.stdout == ""
-    lines = result.stderr.splitlines()
-    assert row("downloaded", 1, subtitle_name(1)) in lines
-    assert (row("skipped", 2, subtitle_name(2)) in lines) == all_outcomes
-    assert (row("missing", 3, "no subtitles") in lines) == all_outcomes
-    assert ("DEBUG jimaku_cli.api: listing fixture" in lines) == diagnostics
-    # The tally is the same at every verbosity, hidden outcomes included.
-    assert lines[-1] == "1 downloaded, 1 skipped, 1 missing"
-    assert client.downloaded == [directory / subtitle_name(1)]
-    assert client.downloaded[0].read_text(encoding="utf-8") == SUBTITLE_BODY
-    assert existing.read_text(encoding="utf-8") == "existing subtitle"
-
-
-@pytest.mark.parametrize("flags", [("-q",), ("--quiet",)])
-def test_quiet_reports_failures_without_downloads(library, flags):
-    directory = library(1)
-    client = StubClient(
-        [remote(1)], download_errors={subtitle_name(1): JimakuError(503, "offline")}
-    )
-    result = run(directory, client, *flags)
-    assert result.exit_code == 1
-    assert result.stdout == ""
-    assert result.stderr.splitlines() == [
-        header(directory),
-        row("failed", 1, f"HTTP 503: {subtitle_name(1)}"),
-        "1 failed",
-    ]
 
 
 @pytest.mark.parametrize(

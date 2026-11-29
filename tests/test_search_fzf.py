@@ -142,15 +142,15 @@ class ChildCommand:
         return [sys.executable, str(Path(__file__).resolve()), mode, str(self.videos)]
 
 
-@pytest.fixture
-def child_command(tmp_path: Path) -> ChildCommand:
-    """Do not inherit user credentials, config, fzf options, or shell hooks."""
+def isolated_environment(tmp_path: Path) -> dict[str, str]:
+    """A child's whole environment, with its own empty home under `tmp_path`.
+
+    Nothing is inherited: no user credentials, config, color settings, fzf options,
+    or shell hooks.
+    """
     home = tmp_path / "home"
     home.mkdir()
-    videos = tmp_path / "fixture API's 日本語 videos"
-    videos.mkdir()
-    (videos / "Show - 01.mkv").touch()
-    environment = {
+    return {
         "HOME": str(home),
         "XDG_CONFIG_HOME": str(home / ".config"),
         "PATH": os.defpath,
@@ -164,7 +164,13 @@ def child_command(tmp_path: Path) -> ChildCommand:
         "FZF_DEFAULT_COMMAND": "",
     }
 
-    return ChildCommand(environment, videos)
+
+@pytest.fixture
+def child_command(tmp_path: Path) -> ChildCommand:
+    videos = tmp_path / "fixture API's 日本語 videos"
+    videos.mkdir()
+    (videos / "Show - 01.mkv").touch()
+    return ChildCommand(isolated_environment(tmp_path), videos)
 
 
 def stop_process(process: subprocess.Popen[bytes]) -> None:
