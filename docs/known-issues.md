@@ -1,7 +1,7 @@
 # Deferred review findings
 
-These findings were reproduced during review of `b00da25`. They remain deferred;
-this document is not a claim that the proposed fixes are implemented.
+These findings were reproduced during review of `b00da25`. Unless marked resolved they
+remain deferred; this document is not a claim that the proposed fixes are implemented.
 
 The subsequent fixes cover unique atomic-download temporaries, lowercase downloaded
 subtitle extensions, `--no-all`, and classifying videos by filename alone, so parent
@@ -162,28 +162,20 @@ that requests cannot use `.netrc` or URL credentials.
 
 ## 7. Network exception messages can expose sensitive URLs
 
-Location: `download.py`, failure reporting; `output.py`, `_DiagnosticFormatter`.
+**Resolved** by the [download output redesign](superpowers/specs/2026-11-28-output-redesign-design.md)
+(§4.4). The entry stays so the numbering other documents cite does not move.
 
-An actual malformed-URL exception containing a dummy query token printed it in
-default, quiet, and verbose modes; verbose tracebacks also exposed it. Human errors
-interpolate raw exception text, while diagnostic redaction only replaces the
-configured API key. Current public upstream does not construct signed download
-URLs, so signed-token exposure is conditional rather than established on its
-normal download path.[1][2]
+A `requests` exception's message can hold the request path and query string, and
+`InvalidHeader` quotes a malformed API key. Download and search printed that text at
+every verbosity, and verbose tracebacks repeated it. The diagnostic formatter replaced
+only the configured API key, and only on log lines.
 
-Use safe category/status summaries for network failures instead of arbitrary
-exception strings, reason phrases, or response bodies. Share configured-key
-redaction across human and diagnostic output.
-
-For verbose diagnostics, handle every cause/context and exception note without
-locals. Retain stack/type/safe summary; withhold free-form network messages when
-safe sanitization cannot be established. Exact full-URL replacement failed a
-probe where requests printed only `/path?query`. A broad URL regex is not a
-universal sanitizer either.
-
-No drop-in diagnostic formatter satisfying these constraints was validated.
-Test malformed hosts/ports, query/fragment/userinfo/path tokens, percent encoding,
-path-only errors, chained exceptions, notes, and formatter-failure fallback.
+Neither a `requests` exception's message nor text sent by the server is printed or
+logged now. A network failure reads `timed out`, `connection failed` or its exception
+class, an HTTP error reads `HTTP <status>`, and verbose logs the class names of the
+cause chain in place of a traceback. No sanitizer is involved: exact full-URL
+replacement failed a probe where requests printed only `/path?query`, and a broad URL
+regex is not a universal sanitizer either.
 
 ## 8. Episode renumbering is one-way, and overlapping ranges alias
 

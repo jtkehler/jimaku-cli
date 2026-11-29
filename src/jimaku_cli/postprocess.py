@@ -1,14 +1,12 @@
-import logging
+import contextlib
+import io
 import math
 import os
 import shlex
 import shutil
 import tempfile
-from collections.abc import Generator
-from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from types import SimpleNamespace
 
 __all__ = ["AlignmentResult", "sync_subtitle"]
 
@@ -24,35 +22,11 @@ class AlignError(Exception):
 
 
 def _load_ffsubsync():
-    # Prevent ffsubsync's import-time basicConfig from configuring root logging.
-    root = logging.getLogger()
-    guard = logging.NullHandler()
-    root.addHandler(guard)
-    try:
-        import ffsubsync
-        from ffsubsync.ffsubsync import make_parser
-    finally:
-        root.removeHandler(guard)
-        guard.close()
+    # Imported on first use: ffsubsync is slow to load and only --sync needs it.
+    import ffsubsync
+    from ffsubsync.ffsubsync import make_parser
+
     return ffsubsync, make_parser
-
-
-@contextmanager
-def _silence_native_progress() -> Generator[None]:
-    # ffsubsync 0.5.1 has no option to hide just its progress bar.
-    # Replace only its module binding, never the global tqdm factory.
-    from ffsubsync import speech_transformers as speech
-
-    original = speech.tqdm
-
-    def quiet_tqdm(*args, **kwargs):
-        return original.tqdm(*args, **(kwargs | {"disable": True}))
-
-    speech.tqdm = SimpleNamespace(tqdm=quiet_tqdm)
-    try:
-        yield
-    finally:
-        speech.tqdm = original
 
 
 def _finite_number(value: object) -> float | None:
@@ -81,7 +55,6 @@ def sync_subtitle(
     subtitle: Path,
     video: Path,
     *,
-    show_progress: bool = True,
     ffsubsync_args: str = "",
 ) -> AlignmentResult:
     """Align subtitle timing to video with ffsubsync.
@@ -96,7 +69,8 @@ def sync_subtitle(
             [str(video), "-i", str(subtitle), "-o", str(synced)]
             + shlex.split(ffsubsync_args)
         )
-        with nullcontext() if show_progress else _silence_native_progress():
+        # ffsubsync draws its own tqdm bar on stderr; the caller shows a spinner.
+        with contextlib.redirect_stderr(io.StringIO()):
             result = backend.run(args)
         if (
             not result.get("sync_was_successful")

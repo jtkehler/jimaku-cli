@@ -7,7 +7,7 @@ import typer
 
 from . import postprocess
 from .api import TRANSFER_ERRORS, FileEntry
-from .output import Reporter, log_error
+from .output import Report, cause_chain, describe, log_error
 from .parser import Listing, is_episode_type, parse_episode, parse_release
 from .state import Quiet, State, Verbose
 
@@ -101,7 +101,6 @@ def download(
     """Download subtitles for the video files in a directory."""
     state: State = ctx.obj
     client = state.client
-    reporter = Reporter(quiet=state.quiet, verbose=state.verbose)
 
     directory = directory.expanduser()
     if not directory.is_dir():
@@ -115,27 +114,41 @@ def download(
         raise typer.Exit(1)
 
     try:
-        listing = Listing.fetch(client, client.get_entry(entry_id))
+        entry = client.get_entry(entry_id)
+        # The resolved name: the default directory is `.`, whose own name is empty.
+        report = Report(
+            f"{entry.name} (https://jimaku.cc/entry/{entry_id}) -> {directory.resolve().name}/",
+            quiet=state.quiet,
+            live=not (state.quiet or state.verbose),
+        )
+        # Before the listing request, so a default run never looks hung. A quiet
+        # run prints its header with the first row it shows, if there is one.
+        if not state.quiet:
+            report.start()
+        listing = Listing.fetch(client, entry)
     except TRANSFER_ERRORS as e:
-        log_error(f"could not retrieve files for entry {entry_id}: {e}")
-        logger.debug("Listing failed for entry %s", entry_id, exc_info=True)
+        log_error(f"could not retrieve files for entry {entry_id}: {describe(e)}")
+        logger.debug("Listing failed for entry %s: %s", entry_id, cause_chain(e))
         raise typer.Exit(1) from e
 
     for video in videos:
         episode = parse_episode(video.name)
+        subject = f"E{episode:02d}" if episode is not None else video.name
         if episode is None and is_episode_type(video.name):
-            reporter.record(
-                "failed", video.name, "could not determine an episode number"
-            )
+            report.row("failed", subject, "could not determine an episode number")
             continue
-        filtered = filter_release(listing.for_episode(episode), release, prefer_format)
+        candidates = listing.for_episode(episode)
+        filtered = filter_release(candidates, release, prefer_format)
         to_download = filtered if download_all else filtered[:1]
 
         if not to_download:
-            reporter.record(
+            # Supported subtitles that no pattern matched mean the release list
+            # needs another look; none at all is normal for an airing series.
+            unmatched = release and filter_release(candidates, [])
+            report.row(
                 "missing",
-                video.name,
-                f"no {'matching release' if release else 'subtitle'} for episode {episode}",
+                subject,
+                "no subtitles match --release" if unmatched else "no subtitles",
             )
             continue
 
@@ -151,53 +164,53 @@ def download(
             # TODO: Deduplicate same-path candidates within a run so --overwrite
             # writes only the highest-ranked remote subtitle to each target.
             if output_path.exists() and not overwrite:
-                reporter.record(
-                    "skip", file.name, "already present", target=output_path.name
-                )
+                report.row("skipped", subject, file.name)
                 continue
 
             try:
                 client.download_file(file.url, output_path)
             except TRANSFER_ERRORS as e:
-                reporter.record(
-                    "failed",
-                    file.name,
-                    f"download failed: {e}",
-                    target=output_path.name,
-                )
-                logger.debug("Download failed for %s", file.name, exc_info=True)
+                report.row("failed", subject, f"{describe(e)}: {file.name}")
+                logger.debug("Download failed for %s: %s", file.name, cause_chain(e))
                 continue
             # download_file installs the completed file atomically, so reporting
-            # only after it returns keeps this line from claiming a write that did
+            # only after it returns keeps this row from claiming a write that did
             # not land.
-            reporter.record(
-                "download", file.name, "downloaded", target=output_path.name
-            )
+            report.row("downloaded", subject, file.name)
 
             if sync:
-                reporter.step(output_path.name, "ffsubsync", "aligning…")
-                try:
-                    aligned = postprocess.sync_subtitle(
-                        output_path,
-                        video,
-                        show_progress=reporter.interactive,
-                        ffsubsync_args=ffsubsync_args,
-                    )
                 # ffsubsync reaches ffmpeg, the filesystem and a stack of parsers, so
                 # its failure modes are not worth enumerating: report and move on
-                # rather than discard a subtitle that downloaded successfully.
+                # rather than discard a subtitle that downloaded successfully. The
+                # row is printed after the `with` exits, once the line is erased.
+                try:
+                    with report.working("syncing", subject):
+                        aligned = postprocess.sync_subtitle(
+                            output_path, video, ffsubsync_args=ffsubsync_args
+                        )
                 except Exception as e:
-                    reporter.record(
-                        "failed", output_path.name, f"alignment failed: {e}"
-                    )
+                    # The class, not the message: AlignError's names the renamed
+                    # local file, and other messages name no file at all.
+                    reason = f"alignment failed ({type(e).__name__})"
+                    report.row("failed", subject, f"{reason}: {file.name}")
                     logger.debug(
                         "Alignment failed for %s", output_path.name, exc_info=True
                     )
                 else:
-                    reporter.aligned(output_path.name, aligned)
+                    report.row("synced", subject, alignment_detail(aligned))
 
-    reporter.print_summary()
-    raise typer.Exit(reporter.exit_code)
+    report.summary()
+    raise typer.Exit(report.exit_code)
+
+
+def alignment_detail(result: postprocess.AlignmentResult) -> str:
+    """The offset and scale ffsubsync applied; it can report neither."""
+    parts: list[str] = []
+    if result.offset_seconds is not None:
+        parts.append(f"offset {result.offset_seconds:+.3f}s")
+    if result.framerate_scale_factor is not None:
+        parts.append(f"scale {result.framerate_scale_factor:.3f}")
+    return ", ".join(parts)
 
 
 def match(pattern: str, filename: str) -> bool:

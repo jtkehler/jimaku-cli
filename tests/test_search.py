@@ -7,7 +7,6 @@ import re
 import shlex
 import subprocess
 import sys
-from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -365,12 +364,13 @@ def test_search_prompts_for_a_title_after_both_parsers_fail(
 
 
 @pytest.mark.parametrize("fail_at", [0, 1, 2])
-@pytest.mark.parametrize("error", [
-    JimakuError(429, "retry later"), requests.Timeout("search timed out"),
+@pytest.mark.parametrize("error, reason", [
+    (JimakuError(429, "retry later"), "HTTP 429"),
+    (requests.Timeout("/api/entries/search?query=private"), "timed out"),
 ])
 def test_search_api_errors_stop_instead_of_trying_another_query(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-    fail_at: int, error: Exception,
+    fail_at: int, error: Exception, reason: str,
 ) -> None:
     (tmp_path / "Wedding.Impossible.2024.S01E07.1080p.WEB-DL.mkv").touch()
     client = SearchClient([])
@@ -388,7 +388,9 @@ def test_search_api_errors_stop_instead_of_trying_another_query(
     )
 
     assert result.exit_code == 1
-    assert str(error) in result.stderr
+    assert f"error: could not search entries: {reason}" in result.stderr.splitlines()
+    # Neither the server's text nor a request error's message is printed.
+    assert "retry later" not in result.stderr and "private" not in result.stderr
     assert ("Search title:" in result.stderr) is (fail_at == 2)
     assert client.searched == [(query, True) for query in queries[:fail_at + 1]]
     assert client.listed == []
@@ -405,7 +407,7 @@ def test_manual_retry_api_failure_emits_no_command_or_download(
         client.searched.append((query, anime))
         if query == "Show":
             return client.entries
-        raise requests.Timeout("manual search timed out")
+        raise requests.Timeout("/api/entries/search?query=private")
 
     monkeypatch.setattr(client, "search_entries", search_entries)
     result = CliRunner().invoke(
@@ -414,7 +416,8 @@ def test_manual_retry_api_failure_emits_no_command_or_download(
     )
 
     assert result.exit_code == 1
-    assert "manual search timed out" in result.stderr
+    assert "error: could not search entries: timed out" in result.stderr.splitlines()
+    assert "private" not in result.stderr
     assert client.searched == [("Show", True), ("Manual title", True)]
     assert client.listed == []
     assert result.stdout == ""
@@ -683,8 +686,11 @@ def test_missing_subtitles_are_reported_without_prompting(tmp_path, empty_only):
         assert result.stderr.count("Subtitle release:") == 1
 
 
-@pytest.mark.parametrize("error", [JimakuError(429, "retry later"), requests.Timeout("timeout")])
-def test_listing_failure_exits_before_any_prompt(tmp_path, error):
+@pytest.mark.parametrize("error, reason", [
+    (JimakuError(429, "retry later"), "HTTP 429"),
+    (requests.ConnectionError("/api/entries/42/files?private"), "connection failed"),
+])
+def test_listing_failure_exits_before_any_prompt(tmp_path, error, reason):
     (tmp_path / "Show - 01.mkv").touch()
     client = SearchClient(error)
 
@@ -692,7 +698,10 @@ def test_listing_failure_exits_before_any_prompt(tmp_path, error):
 
     assert result.exit_code == 1
     assert result.stdout == ""
-    assert f"could not retrieve files for entry 42: {error}" in result.stderr
+    assert (
+        f"error: could not retrieve files for entry 42: {reason}" in result.stderr.splitlines()
+    )
+    assert "retry later" not in result.stderr and "private" not in result.stderr
     assert "Subtitle release:" not in result.stderr
     assert client.listed == [42]
 
@@ -1192,7 +1201,11 @@ def test_search_can_download_after_selecting_releases(
     assert releases(command) == ["Group"]
     assert not {"--download", "--no-download", "-d", "--anime", "--no-anime"} & set(command)
     assert result.stdout.count("\n") == 1
-    assert "[download]" in result.stderr
+    assert result.stderr.splitlines()[-3:] == [
+        f"Show (https://jimaku.cc/entry/42) -> {tmp_path.name}/",
+        "  downloaded  E01  [Group] Show - 01.srt",
+        "1 downloaded",
+    ]
 
 
 @pytest.mark.parametrize("flags", [[], ["--no-download"], ["--download", "--no-download"]])
@@ -1212,7 +1225,8 @@ def test_search_download_opt_out_only_emits_the_command(
     assert client.listed == [42]
     assert result.stdout.startswith("jimaku download ")
     assert result.stdout.count("\n") == 1
-    assert "[download]" not in result.stderr
+    assert "downloaded" not in result.stderr
+    assert "https://jimaku.cc/entry/42" not in result.stderr
 
 
 def test_search_propagates_download_failure(
@@ -1223,7 +1237,7 @@ def test_search_propagates_download_failure(
     client = SearchClient([subtitle("[Group] Show - 01.srt")])
 
     def fail_transfer(_url: str, _destination: Path) -> None:
-        raise requests.ConnectionError("fixture transfer failed")
+        raise requests.ConnectionError("/files/sub.srt?X-Signature=private")
 
     monkeypatch.setattr(client, "download_file", fail_transfer)
     result = CliRunner().invoke(
@@ -1234,8 +1248,11 @@ def test_search_propagates_download_failure(
     assert result.exit_code == 1
     assert result.stdout.startswith("jimaku download ")
     assert result.stdout.count("\n") == 1
-    assert "[failed]" in result.stderr
-    assert "fixture transfer failed" in result.stderr
+    assert result.stderr.splitlines()[-2:] == [
+        "  failed      E01  connection failed: [Group] Show - 01.srt",
+        "1 failed",
+    ]
+    assert "private" not in result.stderr
     assert list(tmp_path.iterdir()) == [video]
 
 
@@ -1260,7 +1277,6 @@ def test_search_command_and_direct_download_forward_the_same_ffsubsync_args(
     monkeypatch.setattr(
         postprocess, "_load_ffsubsync", lambda: (SimpleNamespace(run=align), make_parser)
     )
-    monkeypatch.setattr(postprocess, "_silence_native_progress", nullcontext)
     value = "--reference-stream 0:s:1 --no-fix-framerate --ffmpeg-path '/opt/my ffmpeg'"
     if argument_source != "cli":
         monkeypatch.setenv(
@@ -1381,9 +1397,11 @@ def test_search_download_runs_at_the_verbosity_search_was_given(
 
     assert result.exit_code == 0, result.stderr
     assert (tmp_path / "[Group] Show - 01.srt").read_bytes() == b"fixture"
-    assert "[download]" in result.stderr
+    lines = result.stderr.splitlines()
+    assert "  downloaded  E01  [Group] Show - 01.srt" in lines
     # Episode 2 has no subtitle; the download reports that unless it is quiet.
-    assert ("[missing]" in result.stderr) == (flag == "-v")
+    assert ("  missing     E02  no subtitles" in lines) == (flag == "-v")
+    assert lines[-1] == "1 downloaded, 1 missing"
     # Search lists the entry and so does the download it runs: each is logged once.
     assert result.stderr.count("listing fixture") == (2 if flag == "-v" else 0)
     assert "--quiet" not in result.stdout and "--verbose" not in result.stdout

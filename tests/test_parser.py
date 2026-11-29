@@ -10,6 +10,8 @@ import typer
 from jimaku_cli.api import Entry, EntryFlags, FileEntry, JimakuClient, JimakuError
 from jimaku_cli.parser import Listing, parse_episode_range
 
+from .helpers import logging_session
+
 RULE = {
     "anilist_id": 200,
     "source": {"type": "inclusive", "begin": 13, "end": 24},
@@ -194,6 +196,22 @@ def test_cached_relations_survive_an_unreachable_jimaku() -> None:
     client.offline = True
 
     assert names(Listing.fetch(client, entry()).for_episode(1)) == ["Show - 13.srt"]
+
+
+def test_the_cache_fallback_logs_class_names_and_no_message(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    client = RelationsClient(["Show - 13.srt"], {"200": [RULE]})
+    _ = Listing.fetch(client, entry())
+    client.offline = True
+
+    with logging_session():
+        _ = Listing.fetch(client, entry())
+
+    # A transfer error's message can hold a URL or a header value, and so can its traceback.
+    assert capsys.readouterr().err.splitlines() == [
+        "DEBUG jimaku_cli.parser: Using cached anime relations: JimakuError"
+    ]
 
 
 def test_unreachable_relations_without_a_cache_fail() -> None:

@@ -2,7 +2,8 @@ import pytest
 import requests
 
 from jimaku_cli.api import JimakuClient, JimakuError
-from jimaku_cli.output import diagnostic_session
+
+from .helpers import logging_session
 
 
 @pytest.fixture
@@ -27,7 +28,7 @@ def test_api_diagnostics_show_request_and_status_without_changing_request(
     http, capsys, verbose
 ):
     client, _, calls = http
-    with diagnostic_session(verbose=verbose, api_key=client.api_key):
+    with logging_session(verbose=verbose):
         assert client.get_files(1) == []
     assert calls == [
         (
@@ -61,7 +62,7 @@ def test_diagnostics_keep_http_status_when_response_decoding_fails(
     client, response, calls = http
     response.status_code = status
     response._content = body
-    with diagnostic_session(verbose=True), pytest.raises(exception) as caught:
+    with logging_session(), pytest.raises(exception) as caught:
         client.get_files(1)
     text = capsys.readouterr().err
     assert len(calls) == 1
@@ -82,7 +83,7 @@ def test_transport_failure_preserves_exception_without_logging_its_sensitive_mes
 
     monkeypatch.setattr(client.session, "get", fail)
     with (
-        diagnostic_session(verbose=True),
+        logging_session(),
         pytest.raises(requests.ConnectTimeout) as caught,
     ):
         client.get_files(1)
@@ -100,7 +101,7 @@ def test_transfer_diagnostics_use_filename_instead_of_signed_url(
     response._content = b"subtitle content"
     destination = tmp_path / "Show.srt"
     url = "https://user:password@example.invalid/sub.srt?token=signed-secret#private"
-    with diagnostic_session(verbose=True):
+    with logging_session():
         client.download_file(url, destination)
     assert calls == [(url, {"timeout": 10.0, "stream": True})]
     assert destination.read_bytes() == b"subtitle content"
@@ -135,7 +136,7 @@ def test_failed_transfer_preserves_original_and_cleanup(
         response.status_code = 503
     else:
         monkeypatch.setattr("jimaku_cli.api.os.replace", fail_replace)
-    with diagnostic_session(verbose=True), pytest.raises((OSError, JimakuError)):
+    with logging_session(), pytest.raises((OSError, JimakuError)):
         client.download_file(
             "https://example.invalid/sub.srt?token=private", destination
         )
@@ -152,7 +153,7 @@ def test_diagnostics_do_not_replace_requests_invalid_url_error(tmp_path, verbose
     partial = destination.with_suffix(".srt.part")
     partial.write_bytes(b"old partial")
     with (
-        diagnostic_session(verbose=verbose),
+        logging_session(verbose=verbose),
         pytest.raises(requests.exceptions.InvalidURL),
     ):
         JimakuClient("secret-key").download_file("http://[bad", destination)

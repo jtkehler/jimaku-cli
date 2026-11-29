@@ -249,6 +249,7 @@ dependencies = [
     { name = "guessit" },
     { name = "iterfzf" },
     { name = "requests" },
+    { name = "rich" },
     { name = "typer" },
 ]
 
@@ -266,6 +267,7 @@ requires-dist = [
     { name = "guessit", specifier = ">=4.4.0" },
     { name = "iterfzf", specifier = ">=1.9.0.67.0" },
     { name = "requests", specifier = ">=2.34.2" },
+    { name = "rich", specifier = ">=15.0.0" },
     { name = "typer", specifier = ">=0.27.1" },
 ]
 

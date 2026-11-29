@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from contextlib import nullcontext
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -186,30 +186,40 @@ def test_alignment_returns_available_metadata(
         "_load_ffsubsync",
         lambda: (SimpleNamespace(run=backend), StubParser),
     )
-    monkeypatch.setattr(postprocess, "_silence_native_progress", nullcontext)
-    result = sync_subtitle(subtitle, tmp_path / "Show.mkv", show_progress=False)
+    result = sync_subtitle(subtitle, tmp_path / "Show.mkv")
     assert (result.offset_seconds, result.framerate_scale_factor) == expected
     assert subtitle.read_text() == "synced"
     assert not list(tmp_path.glob(".ffsubsync-*"))
 
 
-def test_native_progress_suppression_is_local_and_restored_on_interrupt(capsys):
-    postprocess._load_ffsubsync()
-    import ffsubsync.speech_transformers as speech
-    import tqdm
+@pytest.mark.parametrize("fails", [False, True])
+def test_what_ffsubsync_writes_to_stderr_is_captured(tmp_path, monkeypatch, capsys, fails):
+    """Its tqdm bar would otherwise draw over the spinner, and into cron mail."""
+    subtitle = tmp_path / "Show.srt"
+    subtitle.write_text("original")
+    stderr = sys.stderr
 
-    original_binding = speech.tqdm
-    original_factory = tqdm.tqdm
-    with (
-        pytest.raises(KeyboardInterrupt),
-        postprocess._silence_native_progress(),
-        speech.tqdm.tqdm(total=4, disable=False) as bar,
-    ):
-        bar.update(4)
-        assert bar.disable
-        assert tqdm.tqdm is original_factory
-        raise KeyboardInterrupt
-    assert speech.tqdm is original_binding
-    assert tqdm.tqdm is original_factory
+    def backend(output):
+        print("native progress bar", file=sys.stderr)
+        if fails:
+            raise KeyboardInterrupt
+        output.write_text("synced")
+        return {"sync_was_successful": True}
+
+    monkeypatch.setattr(
+        postprocess,
+        "_load_ffsubsync",
+        lambda: (SimpleNamespace(run=backend), StubParser),
+    )
+
+    if fails:
+        with pytest.raises(KeyboardInterrupt):
+            sync_subtitle(subtitle, tmp_path / "Show.mkv")
+    else:
+        sync_subtitle(subtitle, tmp_path / "Show.mkv")
+
+    assert sys.stderr is stderr
     captured = capsys.readouterr()
     assert captured.out == captured.err == ""
+    assert subtitle.read_text() == ("original" if fails else "synced")
+    assert not list(tmp_path.glob(".ffsubsync-*"))

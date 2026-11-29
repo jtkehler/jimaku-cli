@@ -163,11 +163,30 @@ Replace the example values; `command -v jimaku` gives the executable path. Make
 `JIMAKU_API_KEY` available in cron's execution environment, and FFmpeg available on
 `PATH` if aligning.
 
+A download prints a header naming the entry and the directory, one row per operation,
+and a tally. Each row gives the outcome, the episode (or the video's filename when it has
+no episode number) and the remote filename:
+
+```text
+Show (https://jimaku.cc/entry/123) -> Season 01/
+  skipped     E06  [GroupA] Show - 06.srt
+  downloaded  E07  [GroupA] Show - 07.srt
+  synced      E07  offset +1.204s, scale 1.000
+  missing     E08  no subtitles
+1 downloaded, 1 synced, 1 skipped, 1 missing
+```
+
+A `missing` row says `no subtitles match --release` when the entry has subtitles for the
+episode but none from the releases you listed. A `failed` row gives the reason first and
+keeps the filename, so `grep failed` finds everything. With `--sync`, a terminal shows a
+`syncing` line with a spinner while aligning; it is erased when the `synced` row is printed
+and never reaches a pipe or a log.
+
 `--quiet` / `-q` and `--verbose` / `-v` are global options: they work before or after
-the subcommand (`jimaku -q download ...` or `jimaku download ... -q`). Quiet shows
-downloads and errors; skipped/missing-only runs stay silent. Verbose adds diagnostics
-and cannot be combined with quiet mode. `search` accepts both, passes them on to a
-`--download` run, and never writes them into the command it prints.
+the subcommand (`jimaku -q download ...` or `jimaku download ... -q`). Quiet hides
+`skipped` and `missing` rows, so a run with nothing new prints nothing at all. Verbose
+adds diagnostic log lines and cannot be combined with quiet mode. `search` accepts both,
+passes them on to a `--download` run, and never writes them into the command it prints.
 Download output goes to stderr. Failures exit nonzero; missing subtitles alone do
 not fail the run.
 

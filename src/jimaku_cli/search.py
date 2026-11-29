@@ -27,7 +27,7 @@ from .download import (
     download,
     filter_release,
 )
-from .output import inline, log_error
+from .output import describe, inline, log_error
 from .parser import Listing, is_episode_type, parse_episode, parse_release
 from .state import Quiet, State, Verbose
 
@@ -160,7 +160,7 @@ def search(
         try:
             listing = Listing.fetch(client, entry)
         except TRANSFER_ERRORS as exc:
-            log_error(f"could not retrieve files for entry {entry.id}: {exc}")
+            log_error(f"could not retrieve files for entry {entry.id}: {describe(exc)}")
             raise typer.Exit(1) from exc
         releases = choose_releases(listing, videos, prefer_format)
         if releases is not None:
@@ -213,7 +213,7 @@ def find_entries(client: JimakuClient, queries: list[str], *, anime: bool) -> li
         try:
             entries = client.search_entries(query=query, anime=anime)
         except TRANSFER_ERRORS as exc:
-            log_error(f"could not search entries: {exc}")
+            log_error(f"could not search entries: {describe(exc)}")
             raise typer.Exit(1) from exc
         if entries:
             return entries

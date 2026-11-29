@@ -1,13 +1,12 @@
 """The state every command shares through ``ctx.obj``, and the global options."""
 
-import logging
 from dataclasses import dataclass
 from typing import Annotated
 
 import typer
 
 from .api import JimakuClient
-from .output import set_log_level
+from .output import show_diagnostics
 
 GLOBAL_PANEL = "Global options"
 
@@ -41,7 +40,7 @@ def _set_verbose(ctx: typer.Context, value: bool) -> bool:
     state = ctx.find_object(State)
     if value and state is not None:
         state.record(verbose=True)
-        set_log_level(logging.DEBUG)
+        show_diagnostics()
     return value
 
 

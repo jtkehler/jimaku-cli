@@ -18,6 +18,7 @@ import guessit
 import typer
 
 from .api import TRANSFER_ERRORS, Entry, FileEntry, JimakuClient
+from .output import cause_chain
 from .postprocess import temporary_path
 
 logger = logging.getLogger(__name__)
@@ -198,10 +199,11 @@ def _relations(client: JimakuClient) -> dict[str, Any]:
         if cached is not None and client.get_anime_relations_hash() == cached["hash"]:
             return cached
         relations = client.get_anime_relations()
-    except TRANSFER_ERRORS:
+    except TRANSFER_ERRORS as error:
         if cached is None:
             raise
-        logger.debug("Using cached anime relations", exc_info=True)
+        # Class names only: a transfer error's message can hold a URL or a header.
+        logger.debug("Using cached anime relations: %s", cause_chain(error))
         return cached
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

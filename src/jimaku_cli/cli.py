@@ -5,7 +5,7 @@ import typer
 from .api import JimakuClient
 from .colorscheme import configure_typer
 from .download import app as download_app
-from .output import diagnostic_session, log_error
+from .output import diagnostics, log_error, show_diagnostics
 from .search import app as search_app
 from .state import Quiet, State, Verbose
 
@@ -30,7 +30,9 @@ def main(ctx: typer.Context, quiet: Quiet = False, verbose: Verbose = False) -> 
     state = State(client=JimakuClient(api_key=api_key))
     state.record(quiet=quiet, verbose=verbose)
     ctx.obj = state
-    ctx.with_resource(diagnostic_session(verbose=state.verbose, api_key=api_key))
+    ctx.with_resource(diagnostics())
+    if state.verbose:
+        show_diagnostics()
 
 
 app.add_typer(download_app)

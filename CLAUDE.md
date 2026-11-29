@@ -24,8 +24,8 @@ every help page.
 
 | Flag | Behavior |
 |---|---|
-| `--quiet` / `-q` | Show only downloads, their basic processing results, and errors. Skipped/missing-only runs stay silent. |
-| `--verbose` / `-v` | Add diagnostic logs. `download` also logs a traceback for each failure it catches. |
+| `--quiet` / `-q` | Show only `downloaded`, `synced` and `failed` rows, and errors. Skipped/missing-only runs stay silent. |
+| `--verbose` / `-v` | Add diagnostic logs. `download` also logs the cause chain of each transfer failure and a traceback for each alignment failure. |
 
 ### `jimaku download [DIRECTORY]`
 
@@ -279,70 +279,126 @@ downloaded successfully; it still makes the run exit nonzero.
 
 **Download writes only to stderr.** Stdout is reserved for command payloads.
 Default runs show every outcome. Use `--quiet/-q` for cron: a run with only
-skipped/missing files stays silent, including no summary. Downloads and errors
-remain visible in quiet mode.
+skipped/missing files stays silent, with no header and no summary. Downloads, alignments
+and failures remain visible in quiet mode.
 
 | Verbosity | Output |
 |---|---|
-| `-q` / `--quiet` | Downloads, failures, and alignment start/result |
-| Default | All outcomes and available alignment offset/scale |
-| `-v` / `--verbose` | Also Jimaku requests/statuses, ffsubsync logs, and caught-failure tracebacks |
+| `-q` / `--quiet` | The header, `downloaded`, `synced` and `failed` rows, and the summary |
+| Default | The header, a row for every outcome, and the summary |
+| `-v` / `--verbose` | Also Jimaku requests/statuses, ffsubsync logs, transfer cause chains, and alignment tracebacks |
+
+Verbosity changes which lines appear, never what a row says: `-q` hides `skipped` and
+`missing` rows, and `-v` adds log lines.
+
+**A run is one header, one row per operation, and a summary.**
+
+```
+Tai-Ari Deshita (https://jimaku.cc/entry/12215) -> Season 01/
+  downloaded  E01  [NanakoRaws] Tai-Ari Deshita. S01E01 (AT-X TV 1080p HEVC AAC).srt
+  synced      E01  offset +1.204s, scale 1.000
+  skipped     E02  [NanakoRaws] Tai-Ari Deshita. S01E02 (AT-X TV 1080p HEVC AAC).srt
+  failed      E04  timed out: [NanakoRaws] Tai-Ari Deshita. S01E04 (AT-X TV 1080p HEVC AAC).srt
+  missing     E13  no subtitles
+1 downloaded, 1 synced, 1 skipped, 1 missing, 1 failed
+```
+
+The header is `<entry name> (<entry URL>) -> <directory name>/`, using the directory's resolved
+name because the default `.` has none. A default run prints it as soon as the entry is fetched,
+before the listing request. A quiet run prints it with the first row it shows. A listing that
+fails after the header prints the header, then `error:`, and no summary.
+
+A row is two spaces, the outcome padded to 10, a subject, and a detail. The subject is `E%02d`,
+or the video's filename when it has no episode number. Rows are never wrapped or truncated, and
+the local filename is never printed: `--rename` maps it from the video's name the same way on
+every row.
+
+| Outcome | Detail |
+|---|---|
+| `downloaded`, `skipped` | The remote filename as jimaku lists it |
+| `synced` | `offset +1.204s, scale 1.000`; either part is omitted when ffsubsync does not report it |
+| `missing` | `no subtitles`, or `no subtitles match --release` when the entry has supported subtitles for the episode that no pattern matched |
+| `failed` | The reason, then the remote filename: `HTTP 503: <remote>`, `alignment failed (<class>): <remote>` |
+
+Outcomes are those five plain strings, in that order; rows and the summary use the same words.
+The summary lists the nonzero counts, includes outcomes that quiet hides, and is printed only
+if the header was. Counts describe operations: a saved subtitle with failed alignment counts as
+one `downloaded` and one `failed`.
+Any failed operation exits nonzero; skipped/missing files alone exit zero.
+For download, `error:` reports a fatal command error and a `failed` row a per-file failure.
+Search also uses `log_error` for recoverable parse/search misses; printing that diagnostic alone
+does not exit.
+
+**Failure text never repeats a network message.** A `requests` exception's message can hold the
+request path and query, and `InvalidHeader` quotes a malformed API key, so `describe()` in
+`output.py` prints `timed out`, `connection failed`, or the exception's class name instead.
+A `JimakuError` prints `HTTP <status>`; the server's text stays on its `message` attribute and
+is never printed or logged. Anything else prints `str()`. Every place that catches a transfer
+error uses it, including search's two transfer errors. An alignment failure prints its
+exception class, not its message, which names the renamed local file or no file at all.
+Under `-v`, a transfer failure logs `cause_chain()`, the class names found by following
+`__cause__` or `__context__`, and never a traceback, whose last line is the unsafe message.
+Alignment failures keep their traceback: it holds local paths only. There is no key redaction
+and no URL sanitizer, because nothing printed or logged can carry either.
 
 Both flags are booleans and are global. `state.py` defines the `Quiet` and `Verbose` options
 once; the root callback and every command declare them, and a new command needs only those two
 parameters and `ctx.obj`. `ctx.obj` is a `State` holding the client, `quiet` and `verbose`. The
-root callback builds it from its own flags and starts the diagnostic session. A flag given after
-the subcommand is folded in by its option callback, which for `--verbose` also raises the logging
-level. Option callbacks only update a state that already exists: a context whose parsing fails is
-never closed, so they must not open or build anything. No command calls a setup function.
+root callback builds it from its own flags and enters `diagnostics()`. A flag given after
+the subcommand is folded in by its option callback, which for `--verbose` also calls
+`show_diagnostics()`. Option callbacks only update a state that already exists: a context whose
+parsing fails is never closed, so they must not open or build anything. No command calls a setup
+function.
 
 Combining quiet and verbose, in any positions, is a usage error (exit 2), rejected before file
 discovery or API requests. The root command's API-key prerequisite still applies. Verbosity never
 changes which files are processed.
 
-`Reporter` in `output.py` takes named `quiet` and `verbose` booleans and owns outcome
-counts and formatting. Diagnostic logging is a logging level: the session installs one
-stderr handler on the three namespaces, silent by default and `DEBUG` with `--verbose`, and
-`set_log_level` changes a running session and does nothing without one. The handler carries the
-level as well as the loggers, because a child logger with its own level bypasses its parent's.
-There are no numeric reporting levels. Outcomes are plain strings:
-`download`, `skip`, `missing`, and `failed`. Summaries use the same visible outcomes as
-individual lines, preserving order and zero counts once anything visible happened.
-Counts describe operations: a saved subtitle with failed alignment counts as one download
-and one failure. Processing details never add outcome counts.
-Any failed operation exits nonzero; skipped/missing files alone exit zero.
-For download, `error:` reports a fatal command error and `[failed]` a per-file failure. Search also
-uses `log_error` for recoverable parse/search misses; printing that diagnostic alone does not exit.
-
-Alignment prints
-`ffsubsync: aligning…` before running and `complete` only after atomic installation.
-Default terminal runs with `--sync` use ffsubsync's own progress bar. Quiet, verbose,
-redirected output, and `TERM=dumb` use only start/result lines. No custom progress
-callbacks or milestones.
-
-Keep output handling simple: Typer handles human lines, and standard logging handles
-diagnostics. `output.py` temporarily configures `jimaku_cli`, `ffsubsync`, and `srt`,
-then restores those three loggers. It does not traverse or reset the logging tree.
-A formatter uses standard log level/name prefixes and redacts the configured API key.
-Tracebacks omit locals and retain their normal layout.
-API debug calls log the endpoint and parameters/status; transfers log the destination
+**Diagnostics are one handler on the root logger, owned by the root context.** `diagnostics()`
+in `output.py` adds it and removes it when the command ends. It is muted until
+`show_diagnostics()`, which also lowers `jimaku_cli`, `ffsubsync` and `srt` to `DEBUG` and does
+nothing when no command is running. Root stays at `WARNING`: urllib3 at `DEBUG` logs request
+paths and queries. The handler passes only those three namespaces, because urllib3 also logs a
+request URL at `WARNING`. The handler carries the level as well as the loggers, because a child
+logger with its own level bypasses its parent's. On exit the three namespaces return to
+`NOTSET`; a level set on them before the command is not restored, which is right for a CLI
+entry point. Log lines use standard level/name prefixes and are escaped line by line, tracebacks
+included. API debug calls log the endpoint and parameters/status; transfers log the destination
 filename, never signed URLs, headers, or bodies. No timing or byte-count bookkeeping.
 
-Control characters in human lines are escaped. Nonempty `NO_COLOR`, `TERM=dumb`, and
-redirected output disable color. No module configures logging at import time; ffsubsync
-loads lazily under a small guard against its `basicConfig` side effect.
+No module configures logging at import time. ffsubsync calls `logging.basicConfig` when
+imported, which does nothing once root has a handler, so it is a plain lazy import with no
+guard. That relies on the root callback having run first.
+
+**Alignment shows a transient spinner, and only on an interactive terminal.** `sync_subtitle`
+always runs ffsubsync under `contextlib.redirect_stderr`, so its own tqdm bar is never shown.
+`Report.working("syncing", subject)` draws the row to come with a spinner where its detail
+will be, `  syncing     E01  ⠋`, and erases it before the `synced` or `failed` row is printed.
+There is no bar and no percentage, and ffsubsync's `progress_handler` is not used. The line is
+drawn only in a default run on an interactive stderr: quiet, verbose, redirected output and
+`TERM=dumb` show nothing during alignment, so logs and cron mail are byte-identical to having no
+indicator. There is no start line. The subject can be a video's filename, so it is escaped
+with `inline()` and held in a Rich `Text`, which is never read as markup or as a format
+string. That `Text` is cropped to one row: a filename wider than the terminal neither wraps
+nor squeezes out the spinner. Each argument in `working()` answers a trap measured in the
+[output redesign](docs/superpowers/specs/2026-11-28-output-redesign-design.md) (§4.6), and each
+has a test; do not drop one without reading it.
+
+**jimaku adds no color of its own.** Rows, the summary and `error:` lines are plain
+`print(..., file=sys.stderr)`. Color a library draws by itself is left alone: the transient
+line keeps Rich's defaults, and Rich honours `NO_COLOR`. Control characters in human lines and
+log lines are escaped with `inline()`, because filenames and API labels are untrusted.
 
 ## Current state
 
 `search` implements the wizard above, including genre-first title retries, manual search input,
 release selection with Esc back to entries and Ctrl-X finish, and opt-in download execution.
 
-`--sync` runs ffsubsync over the subtitle that just downloaded, replacing it in place. The CLI
-uses the native progress bar in terminals and suppresses it for cron/diagnostic output by
-temporarily replacing only `ffsubsync.speech_transformers.tqdm`. This private adapter is coupled
-to ffsubsync 0.5.1 and must be revisited on upgrades; its binding is restored even on failure.
-ffsubsync loads lazily under a guard against its import-time logging setup. There is no
-`--dry-run`, no manual episode-number offset (absolute-vs-per-season numbering comes only from
+`--sync` runs ffsubsync over the subtitle that just downloaded, replacing it in place. The
+transient line says that a sync is running, not how far along it is: there is no percentage and
+no progress callback. `--ffsubsync-args` has no handling
+around it: an option ffsubsync's parser rejects prints usage and ends the batch with exit 2.
+There is no `--dry-run`, no manual episode-number offset (absolute-vs-per-season numbering comes only from
 anime-relations), no format conversion, and no structured output. Authentication and search
 preferences are environment-only.
 
@@ -371,13 +427,16 @@ Send custom diagnostics through `log_error`, ordinary status/choices to stderr, 
 keep prompt input echoes off stdout. Prioritize simple, readable code over exhaustive filename
 edge-case handling. Test manual retries with real CLI input and fzf with a real PTY, including
 Japanese filtering, multi-selection order, escaped-label collisions, large selections exceeding pipe
-capacity, cancellation, Esc back and Ctrl-X finish, and redirected-stdout payload isolation. Keep
+capacity, cancellation, Esc back and Ctrl-X finish, and redirected-stdout payload isolation. Test
+the transient sync line with a real PTY and a real pipe too: a test runner's captured stderr is
+never a terminal, so it cannot show a frame that leaked. Keep
 PTY waits bounded and clean up child processes on failure. Distinguish fixture-based API tests from
 live metadata checks.
 
 Manage dependencies with `uv add`/`uv remove`, keep `uv.lock` synchronized, and check it with
 `uv lock --check`. Retain `iterfzf` for its executable and `ffsubsync` for lazy-loaded alignment,
-even though their use is not an ordinary top-level callable import. Fuzzy selection comes from fzf;
+even though their use is not an ordinary top-level callable import. `rich` is declared because
+`output.py` imports it for the transient sync line; Typer and ffsubsync already install it. Fuzzy selection comes from fzf;
 search preferences use Typer's native `envvar` support and command quoting uses standard-library
 `shlex`, so neither a separate Python fuzzy matcher, a config-directory dependency, nor a TOML library is needed.
 

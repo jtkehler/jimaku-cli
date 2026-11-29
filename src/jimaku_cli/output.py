@@ -1,33 +1,24 @@
 """Download reporting and diagnostic logging, all on stderr."""
 
 import logging
-import os
 import sys
 from collections import Counter
 from collections.abc import Generator
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Literal, override
+from dataclasses import dataclass, field
+from typing import override
 
-import typer
+import requests
+from rich.console import Console
+from rich.progress import Progress, RenderableColumn, SpinnerColumn
+from rich.text import Text
 
-if TYPE_CHECKING:
-    from .postprocess import AlignmentResult
+# Row and summary words, in summary order.
+OUTCOMES = ("downloaded", "synced", "skipped", "missing", "failed")
+SHOWN_WHEN_QUIET = ("downloaded", "synced", "failed")
 
-Outcome = Literal["download", "skip", "missing", "failed"]
-# Outcome: (summary label, color), in summary order.
-_OUTCOMES: dict[Outcome, tuple[str, str | None]] = {
-    "download": ("downloaded", typer.colors.GREEN),
-    "skip": ("skipped", None),
-    "missing": ("missing", typer.colors.YELLOW),
-    "failed": ("failed", typer.colors.RED),
-}
-_TAG_WIDTH = len("[download]")
-
-LOG_NAMESPACES = ("jimaku_cli", "ffsubsync", "srt")
-_SILENT = logging.CRITICAL + 1
-# The running diagnostic session's handler, so a level change outside a session
-# (which nothing would restore) has no effect.
-_session: logging.Handler | None = None
+LOGGED = ("jimaku_cli", "ffsubsync", "srt")
+_handler: logging.Handler | None = None
 
 
 def inline(value: str) -> str:
@@ -41,130 +32,115 @@ def inline(value: str) -> str:
     )
 
 
-def write_stderr(message: str) -> None:
-    color = (
-        False
-        if os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb"
-        else None
-    )
-    typer.echo(message, err=True, color=color)
+@dataclass
+class Report:
+    """One download run: a header, a row per operation, and a closing tally."""
 
+    header: str
+    quiet: bool = False
+    live: bool = False  # neither -q nor -v: a transient line is allowed
+    counts: Counter[str] = field(default_factory=Counter)
+    started: bool = False
 
-class Reporter:
-    """Count outcomes and show the detail requested for this download run."""
+    def start(self) -> None:
+        if not self.started:
+            self.started = True
+            print(inline(self.header), file=sys.stderr)
 
-    def __init__(self, *, quiet: bool = False, verbose: bool = False) -> None:
-        self.quiet: bool = quiet
-        self.shown: tuple[Outcome, ...] = (
-            ("download", "failed") if quiet else tuple(_OUTCOMES)
-        )
-        self.counts: Counter[Outcome] = Counter()
-        self.interactive: bool = (
-            not quiet
-            and not verbose
-            and sys.stderr.isatty()
-            and os.environ.get("TERM") != "dumb"
-        )
-
-    def record(
-        self,
-        outcome: Outcome,
-        subject: str,
-        message: str = "",
-        *,
-        target: str | None = None,
-    ) -> None:
+    def row(self, outcome: str, subject: str, detail: str) -> None:
         self.counts[outcome] += 1
-        if outcome not in self.shown:
+        if self.quiet and outcome not in SHOWN_WHEN_QUIET:
             return
-        tag = typer.style(
-            f"[{outcome}]".ljust(_TAG_WIDTH),
-            fg=_OUTCOMES[outcome][1],
-            bold=True,
-            dim=True if outcome == "skip" else None,
+        self.start()
+        line = f"  {outcome:<10}  {inline(subject)}  {inline(detail)}"
+        print(line.rstrip(), file=sys.stderr)
+
+    def summary(self) -> None:
+        if self.started:
+            tally = (f"{self.counts[o]} {o}" for o in OUTCOMES if self.counts[o])
+            print(", ".join(tally), file=sys.stderr)
+
+    @contextmanager
+    def working(self, verb: str, subject: str) -> Generator[None]:
+        """Show a row with a spinner for its detail, on an interactive stderr only."""
+        # Bound to the real stream now: sync_subtitle redirects sys.stderr while this
+        # is live. FORCE_COLOR must not make a pipe count as a terminal.
+        console = Console(file=sys.stderr, force_terminal=sys.stderr.isatty())
+        # A Text is never read as markup, and this one is cropped instead of wrapped:
+        # a filename wider than the terminal would otherwise squeeze out the spinner.
+        label = Text(
+            f"  {verb:<10}  {inline(subject)} ", no_wrap=True, overflow="ellipsis"
         )
-        parts = [inline(subject)]
-        if target and target != subject:
-            parts.append(f"-> {inline(target)}")
-        if message:
-            parts.append(inline(message))
-        write_stderr(f"{tag} {' '.join(parts)}")
-
-    def step(self, subject: str, name: str, detail: str) -> None:
-        write_stderr(
-            f"{'':{_TAG_WIDTH}} {inline(subject)} {inline(name)}: {inline(detail)}"
-        )
-
-    def aligned(self, subject: str, result: AlignmentResult) -> None:
-        details = ["complete"]
-        if not self.quiet:
-            if result.offset_seconds is not None:
-                details.append(f"offset {result.offset_seconds:+.3f}s")
-            if result.framerate_scale_factor is not None:
-                details.append(f"scale {result.framerate_scale_factor:.6f}")
-        self.step(subject, "ffsubsync", "; ".join(details))
-
-    def print_summary(self) -> None:
-        if any(self.counts[outcome] for outcome in self.shown):
-            tally = ", ".join(
-                f"{self.counts[outcome]} {_OUTCOMES[outcome][0]}"
-                for outcome in self.shown
-            )
-            write_stderr(f"summary: {tally}")
+        with Progress(
+            RenderableColumn(label),
+            SpinnerColumn(),
+            console=console,
+            transient=True,
+            disable=not (self.live and console.is_interactive),
+            # stdout is search's payload channel; leave both streams alone.
+            redirect_stdout=False,
+            redirect_stderr=False,
+        ) as progress:
+            _ = progress.add_task("")
+            yield
 
     @property
     def exit_code(self) -> int:
-        return int(bool(self.counts["failed"]))
+        return int(self.counts["failed"] > 0)
 
 
-class _DiagnosticFormatter(logging.Formatter):
-    def __init__(self, api_key: str) -> None:
-        super().__init__("%(levelname)s %(name)s: %(message)s")
-        self.api_key: str = api_key
+def describe(exc: Exception) -> str:
+    """A failure summary that cannot contain a URL or a header value."""
+    if isinstance(exc, requests.Timeout):
+        return "timed out"
+    if isinstance(exc, requests.ConnectionError):
+        return "connection failed"
+    if isinstance(exc, requests.RequestException):
+        return type(exc).__name__
+    return str(exc)
 
+
+def cause_chain(exc: BaseException | None) -> str:
+    """The class names behind a failure; requests chains through __context__."""
+    names: list[str] = []
+    while exc is not None:
+        names.append(type(exc).__name__)
+        exc = exc.__cause__ or exc.__context__
+    return " <- ".join(names)
+
+
+class _Escaped(logging.Formatter):
     @override
     def format(self, record: logging.LogRecord) -> str:
-        message = super().format(record)
-        if self.api_key:
-            message = message.replace(self.api_key, "[redacted]")
-        return "\n".join(inline(line) for line in message.splitlines())
-
-
-def set_log_level(level: int) -> None:
-    """Set what the running diagnostic session shows; without one there is nothing to set."""
-    if _session is None:
-        return
-    # The handler gates too: a child logger with its own level bypasses its parent's.
-    _session.setLevel(level)
-    for name in LOG_NAMESPACES:
-        logging.getLogger(name).setLevel(level)
+        return "\n".join(inline(line) for line in super().format(record).splitlines())
 
 
 @contextmanager
-def diagnostic_session(*, verbose: bool = False, api_key: str = "") -> Generator[None]:
-    """Configure only our three logging namespaces for this command."""
-    global _session
-    handler = logging.StreamHandler()
-    handler.setFormatter(_DiagnosticFormatter(api_key))
-    previous: list[tuple[logging.Logger, int, list[logging.Handler], bool]] = []
-    for name in LOG_NAMESPACES:
-        logger = logging.getLogger(name)
-        previous.append((logger, logger.level, logger.handlers, logger.propagate))
-        logger.handlers = [handler]
-        logger.propagate = False
-    outer, _session = _session, handler
-    set_log_level(logging.DEBUG if verbose else _SILENT)
+def diagnostics() -> Generator[None]:
+    """Own the root handler for one command; muted until show_diagnostics()."""
+    global _handler
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(_Escaped("%(levelname)s %(name)s: %(message)s"))
+    # A level is not enough: urllib3 logs request URLs at WARNING.
+    _handler.addFilter(lambda record: record.name.startswith(LOGGED))
+    _handler.setLevel(logging.CRITICAL + 1)
+    logging.getLogger().addHandler(_handler)
     try:
         yield
     finally:
-        _session = outer
-        for logger, level, handlers, propagate in previous:
-            logger.handlers = handlers
-            logger.propagate = propagate
-            logger.setLevel(level)
-        handler.close()
+        logging.getLogger().removeHandler(_handler)
+        for name in LOGGED:
+            logging.getLogger(name).setLevel(logging.NOTSET)
+        _handler = None
+
+
+def show_diagnostics() -> None:
+    """Unmute the running command's handler; without one there is nothing to show."""
+    if _handler is not None:
+        _handler.setLevel(logging.NOTSET)
+        for name in LOGGED:
+            logging.getLogger(name).setLevel(logging.DEBUG)
 
 
 def log_error(message: str) -> None:
-    prefix = typer.style("error:", fg=typer.colors.RED, bold=True)
-    write_stderr(f"{prefix} {inline(message)}")
+    print(f"error: {inline(message)}", file=sys.stderr)

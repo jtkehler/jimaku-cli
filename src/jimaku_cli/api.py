@@ -112,11 +112,13 @@ class JimakuError(Exception):
 
     `message` and `code` come from that body's `error` and `code` fields. A 429 has an
     empty body, and anything a proxy generates has no `ApiError` at all, so `code` may
-    be None and `message` falls back to the HTTP reason phrase.
+    be None and `message` falls back to the HTTP reason phrase. The exception's string
+    is the status alone: `message` is text from the server or a proxy, kept for callers
+    and never printed.
     """
 
     def __init__(self, status: int, message: str, code: int | None = None) -> None:
-        super().__init__(f"HTTP {status}: {message}")
+        super().__init__(f"HTTP {status}")
         self.status = status
         self.message = message
         self.code = code
