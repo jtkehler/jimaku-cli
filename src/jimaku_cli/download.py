@@ -131,6 +131,7 @@ def download(
         logger.debug("Listing failed for entry %s: %s", entry_id, cause_chain(e))
         raise typer.Exit(1) from e
 
+    downloaded: set[Path] = set()
     for video in videos:
         episode = parse_episode(video.name)
         subject = f"E{episode:02d}" if episode is not None else video.name
@@ -161,9 +162,7 @@ def download(
             # Normalize before both skip detection and processing; ffsubsync
             # derives its input format from the case-sensitive extension.
             output_path = output_path.with_suffix(output_path.suffix.lower())
-            # TODO: Deduplicate same-path candidates within a run so --overwrite
-            # writes only the highest-ranked remote subtitle to each target.
-            if output_path.exists() and not overwrite:
+            if output_path in downloaded or (output_path.exists() and not overwrite):
                 report.row("skipped", subject, file.name)
                 continue
 
@@ -173,9 +172,10 @@ def download(
                 report.row("failed", subject, f"{describe(e)}: {file.name}")
                 logger.debug("Download failed for %s: %s", file.name, cause_chain(e))
                 continue
-            # download_file installs the completed file atomically, so reporting
-            # only after it returns keeps this row from claiming a write that did
-            # not land.
+            # download_file installs the completed file atomically, so recording
+            # and reporting only after it returns keeps a failed transfer from
+            # claiming the target path.
+            downloaded.add(output_path)
             report.row("downloaded", subject, file.name)
 
             if sync:
