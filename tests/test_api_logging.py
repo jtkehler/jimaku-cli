@@ -1,3 +1,5 @@
+from importlib.metadata import version
+
 import pytest
 import requests
 
@@ -21,6 +23,17 @@ def http(monkeypatch):
 
     monkeypatch.setattr(client.session, "get", get)
     return client, response, calls
+
+
+def test_every_request_identifies_the_tool_and_its_version():
+    client = JimakuClient("secret-key")
+    request = client.session.prepare_request(
+        requests.Request("GET", "https://jimaku.cc/api/entries/1/files")
+    )
+    assert request.headers["User-Agent"] == (
+        f"jimaku-cli/{version('jimaku-cli')} (https://github.com/jtkehler/jimaku-cli)"
+    )
+    assert request.headers["Authorization"] == "secret-key"
 
 
 @pytest.mark.parametrize("verbose", [False, True])

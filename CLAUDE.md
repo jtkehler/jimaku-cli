@@ -14,7 +14,10 @@ interactively must be expressible as flags; search preferences may come from per
 
 ## Commands
 
-The root command and both subcommands accept `--help` / `-h`.
+The root command and both subcommands accept `--help` / `-h`. The root command alone accepts
+`--version`, which prints `jimaku-cli <version>` and exits 0. It has no short form (`-V` is one
+shift key from `-v`) and is listed in the plain "Options" panel beside `--help`: "Global options"
+means exactly `-q` and `-v`. After a subcommand it is a usage error like any unknown option.
 
 ### Global options
 
@@ -155,7 +158,8 @@ Missing subtitles are reported and skipped, but setup with no usable releases ex
 
 ## Authentication and search preferences
 
-An API key is required for search and download; root help remains available without one. Read
+An API key is required for search and download; root help and `--version` remain available
+without one, because both are eager. Read
 `JIMAKU_API_KEY` on every root invocation, not at import time. An absent or empty value reports
 how to set it and exits nonzero. No config file or other credential source is consulted, and
 there is no `config` command.
@@ -244,6 +248,15 @@ candidate and Anitopy's token agrees with GuessIt's advanced episode span. Seaso
 resolution, and version suffixes stay literal. Uncertain stems remain exact; do not broaden them
 just because the same number appears elsewhere in the filename.
 
+**Every request identifies the tool.** jimaku asks API clients for a descriptive `User-Agent`
+and logs it beside each request's IP. `JimakuClient` sets
+`User-Agent: jimaku-cli/<version> (<repo URL>)` on its session, so `/api`, `/anime-relations`
+and file downloads all carry it and no call site sets a header. The version is read from package
+metadata (`jimaku_cli.__version__`), so `pyproject.toml` is the only place it is written. The
+repository URL is a literal in `api.py`; `[project.urls]` carries the same URL for package
+metadata and is not read at runtime. The header deliberately holds no library, Python, or OS
+tokens.
+
 **Not every file under an entry is a subtitle.** Entries also carry ZIP archives and stray
 uploads. Candidates are restricted by extension.
 
@@ -277,7 +290,8 @@ downloaded successfully; it still makes the run exit nonzero.
 
 ## Logging and exit status
 
-**Download writes only to stderr.** Stdout is reserved for command payloads.
+**Download writes only to stderr.** Stdout is reserved for command payloads; the line
+`--version` prints is that invocation's payload.
 Default runs show every outcome. Use `--quiet/-q` for cron: a run with only
 skipped/missing files stays silent, with no header and no summary. Downloads, alignments
 and failures remain visible in quiet mode.

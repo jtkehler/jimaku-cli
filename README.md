@@ -137,6 +137,11 @@ Syncing modifies downloaded subtitles in place. See
 [known issues](docs/known-issues.md) for filename-matching and output-collision
 limitations. Use `jimaku search --help` or `jimaku download --help` for all options.
 `-h` is available alongside `--help` on the root command and both subcommands.
+`jimaku --version` prints the installed version and needs no API key.
+
+Every request to jimaku.cc identifies itself as
+`User-Agent: jimaku-cli/<version> (https://github.com/jtkehler/jimaku-cli)`,
+as jimaku's API documentation asks of clients.
 
 ## Scripts and cron
 

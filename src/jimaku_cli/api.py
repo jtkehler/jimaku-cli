@@ -18,7 +18,13 @@ from typing import Any
 
 import requests
 
+from . import __version__
+
 logger = logging.getLogger(__name__)
+
+
+# jimaku asks clients to identify themselves, and logs this next to the request's IP.
+USER_AGENT = f"jimaku-cli/{__version__} (https://github.com/jtkehler/jimaku-cli)"
 
 
 @dataclass(frozen=True)
@@ -136,6 +142,7 @@ class JimakuClient:
         self.timeout = timeout
         self.session = requests.Session()
         self.session.headers["Authorization"] = api_key
+        self.session.headers["User-Agent"] = USER_AGENT
 
     def get_entry(self, entry_id: int) -> Entry:
         """`GET /api/entries/{id}`: the entry with this ID."""

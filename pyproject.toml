@@ -1,7 +1,7 @@
 [project]
 name = "jimaku-cli"
 version = "0.1.0"
-description = "Add your description here"
+description = "Media-aware CLI downloader for jimaku.cc subtitles with interactive search and download automation."
 readme = "README.md"
 authors = [
     { name = "Jack Kehler", email = "jtkehler@gmail.com" }
@@ -16,6 +16,9 @@ dependencies = [
     "rich>=15.0.0",
     "typer>=0.27.1",
 ]
+
+[project.urls]
+Repository = "https://github.com/jtkehler/jimaku-cli"
 
 [project.scripts]
 jimaku = "jimaku_cli.cli:app"

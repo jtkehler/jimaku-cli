@@ -6,6 +6,7 @@ import logging
 import os
 import socket
 import sys
+from importlib.metadata import version
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -964,3 +965,39 @@ def test_help_lists_the_global_options_in_their_own_panel(command: tuple[str, ..
     for option in ("--quiet", "-q", "--verbose", "-v"):
         assert option in global_panel
     assert "--quiet" not in other_panels and "--verbose" not in other_panels
+    assert "--version" not in global_panel
+    assert ("--version" in other_panels) == (command == ())
+
+
+def test_version_prints_only_the_version_and_needs_no_api_key() -> None:
+    result = invoke(StubClient(), "--version", key="")
+
+    assert result.exit_code == 0
+    assert result.stdout == f"jimaku-cli {version('jimaku-cli')}\n"
+    assert result.stderr == ""
+
+
+def test_version_belongs_to_the_root_command_only() -> None:
+    result = invoke(StubClient(), "download", "--version")
+
+    assert result.exit_code == 2
+    assert "No such option: --version" in result.stderr
+    assert result.stdout == ""
+
+
+def test_version_does_not_pollute_shell_completion() -> None:
+    result = runner.invoke(
+        cli.app,
+        [],
+        prog_name="jimaku",
+        env={
+            "_JIMAKU_COMPLETE": "complete_bash",
+            "COMP_WORDS": "jimaku --version ",
+            "COMP_CWORD": "2",
+        },
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0
+    assert result.stdout.splitlines() == ["download", "search"]
+    assert result.stderr == ""

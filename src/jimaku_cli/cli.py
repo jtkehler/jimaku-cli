@@ -1,7 +1,9 @@
 import os
+from typing import Annotated
 
 import typer
 
+from . import __version__
 from .api import JimakuClient
 from .colorscheme import configure_typer
 from .download import app as download_app
@@ -16,8 +18,29 @@ app = typer.Typer(
 )
 
 
+def _print_version(ctx: typer.Context, value: bool) -> None:
+    """Print the version and stop; eager, so like --help it needs no API key."""
+    if not value or ctx.resilient_parsing:
+        return
+    print(f"jimaku-cli {__version__}")
+    raise typer.Exit()
+
+
 @app.callback()
-def main(ctx: typer.Context, quiet: Quiet = False, verbose: Verbose = False) -> None:
+def main(
+    ctx: typer.Context,
+    quiet: Quiet = False,
+    verbose: Verbose = False,
+    version: Annotated[
+        bool,
+        typer.Option(
+            "--version",
+            callback=_print_version,
+            is_eager=True,
+            help="Print version and exit.",
+        ),
+    ] = False,
+) -> None:
     """A CLI for downloading subtitles from jimaku.cc."""
     api_key = os.environ.get("JIMAKU_API_KEY")
     if not api_key:
