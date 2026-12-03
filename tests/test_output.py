@@ -37,6 +37,7 @@ def test_rows_line_up_under_the_header_and_share_words_with_the_tally(capsys):
         "  skipped     E02  existing.srt",
         "  missing     E13  no subtitles",
         "  failed      Movie (2016).mkv  timed out: Movie.srt",
+        "",
         "1 downloaded, 1 synced, 1 skipped, 1 missing, 1 failed",
     ]
     assert report.exit_code == 1
@@ -56,6 +57,7 @@ def test_quiet_hides_skipped_and_missing_rows_but_still_counts_them(capsys):
         HEADER,
         "  downloaded  E03  new.srt",
         "  synced      E03  offset -0.250s",
+        "",
         "1 downloaded, 1 synced, 1 skipped, 1 missing",
     ]
     assert report.exit_code == 0
@@ -76,7 +78,12 @@ def test_quiet_still_shows_a_failure(capsys):
     report.row("failed", "E01", "HTTP 503: new.srt")
     report.summary()
 
-    assert stderr_lines(capsys) == [HEADER, "  failed      E01  HTTP 503: new.srt", "1 failed"]
+    assert stderr_lines(capsys) == [
+        HEADER,
+        "  failed      E01  HTTP 503: new.srt",
+        "",
+        "1 failed",
+    ]
     assert report.exit_code == 1
 
 
@@ -95,7 +102,7 @@ def test_the_header_is_printed_once_and_the_tally_only_after_it(capsys):
     lines = stderr_lines(capsys)
     assert lines[0] == HEADER and lines.count(HEADER) == 1
     # Counts follow the outcome order, not the order rows arrived in.
-    assert lines[-1] == "1 downloaded, 2 failed"
+    assert lines[-2:] == ["", "1 downloaded, 2 failed"]
 
 
 def test_a_row_without_detail_has_no_trailing_spaces(capsys):

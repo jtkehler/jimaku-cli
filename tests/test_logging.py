@@ -233,6 +233,7 @@ def test_a_run_prints_a_header_a_row_per_operation_and_a_tally(library, flags):
         row("downloaded", 1, subtitle_name(1)),
         row("downloaded", 2, subtitle_name(2)),
         *([] if flags == ("-q",) else hidden_when_quiet),
+        "",
         "2 downloaded, 1 skipped, 1 missing",
     ]
     assert result.stdout == ""
@@ -250,6 +251,7 @@ def test_rows_are_the_documented_shape(library):
         f"Show (https://jimaku.cc/entry/1) -> {directory.name}/\n"
         "  downloaded  E01  [Group] Show - 01 [1080p].ja.srt\n"
         "  missing     E13  no subtitles\n"
+        "\n"
         "1 downloaded, 1 missing\n"
     )
 
@@ -266,6 +268,7 @@ def test_alignment_is_its_own_row_under_its_download(library, alignment_backend,
         row("downloaded", 1, subtitle_name(1)),
         *(["INFO ffsubsync: raw alignment detail"] if flags == ("-v",) else []),
         row("synced", 1, "offset +1.204s, scale 1.000"),
+        "",
         "1 downloaded, 1 synced",
     ]
     assert result.stdout == ""
@@ -295,6 +298,7 @@ def test_a_failure_puts_the_reason_first_and_keeps_the_remote_name(
         row("failed", 5, f"HTTP 503: {subtitle_name(5)}"),
         row("downloaded", 6, subtitle_name(6)),
         row("failed", 6, f"alignment failed (AlignError): {subtitle_name(6)}"),
+        "",
         "1 downloaded, 3 failed",
     ]
     lines = result.stderr.splitlines()
@@ -325,6 +329,7 @@ def test_a_numberless_video_is_named_by_its_own_filename(tmp_path, flags):
     assert result.stderr.splitlines() == [
         header(tmp_path),
         "  downloaded  Kimi no Na wa (2016).mkv  [Group] Kimi no Na wa (BD 1080p).srt",
+        "",
         "1 downloaded",
     ]
 
@@ -405,6 +410,7 @@ def test_a_missing_row_says_whether_the_release_list_is_why(
     assert result.stderr.splitlines() == [
         header(directory),
         row("missing", 1, detail),
+        "",
         "1 missing",
     ]
 
@@ -545,6 +551,7 @@ def test_default_reports_a_skipped_subtitle(library):
     assert result.stderr.splitlines() == [
         header(directory),
         row("skipped", 1, subtitle_name(1)),
+        "",
         "1 skipped",
     ]
     assert result.exit_code == 0
@@ -607,6 +614,7 @@ def test_root_download_ignores_search_preferences(
     assert client.downloaded == [srt]
     assert default.stderr.splitlines()[1:] == [
         row("downloaded", 1, "[A] Show - 01.srt"),
+        "",
         "1 downloaded",
     ]
 
@@ -727,6 +735,7 @@ def test_one_bad_file_does_not_abort_the_batch(library):
     assert result.stderr.splitlines()[1:] == [
         row("failed", 1, f"HTTP 500: {subtitle_name(1)}"),
         row("downloaded", 2, subtitle_name(2)),
+        "",
         "1 downloaded, 1 failed",
     ]
     assert (directory / subtitle_name(2)).exists()
@@ -781,6 +790,7 @@ def test_a_failed_alignment_names_the_remote_file_and_keeps_the_download(
         header(directory),
         row("downloaded", 1, subtitle_name(1)),
         row("failed", 1, f"alignment failed ({error}): {subtitle_name(1)}"),
+        "",
         "1 downloaded, 1 failed",
     ]
     assert result.exit_code == 1

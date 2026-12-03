@@ -314,6 +314,7 @@ Tai-Ari Deshita (https://jimaku.cc/entry/12215) -> Season 01/
   skipped     E02  [NanakoRaws] Tai-Ari Deshita. S01E02 (AT-X TV 1080p HEVC AAC).srt
   failed      E04  timed out: [NanakoRaws] Tai-Ari Deshita. S01E04 (AT-X TV 1080p HEVC AAC).srt
   missing     E13  no subtitles
+
 1 downloaded, 1 synced, 1 skipped, 1 missing, 1 failed
 ```
 
@@ -335,9 +336,9 @@ every row.
 | `failed` | The reason, then the remote filename: `HTTP 503: <remote>`, `alignment failed (<class>): <remote>` |
 
 Outcomes are those five plain strings, in that order; rows and the summary use the same words.
-The summary lists the nonzero counts, includes outcomes that quiet hides, and is printed only
-if the header was. Counts describe operations: a saved subtitle with failed alignment counts as
-one `downloaded` and one `failed`.
+The summary follows a blank line, lists the nonzero counts, includes outcomes that quiet hides,
+and is printed only if the header was. Counts describe operations: a saved subtitle with failed
+alignment counts as one `downloaded` and one `failed`.
 Any failed operation exits nonzero; skipped/missing files alone exit zero.
 For download, `error:` reports a fatal command error and a `failed` row a per-file failure.
 Search also uses `log_error` for recoverable parse/search misses; printing that diagnostic alone

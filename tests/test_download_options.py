@@ -149,6 +149,7 @@ def test_overwrite_writes_only_highest_ranked_candidate_per_target(tmp_path):
     assert result.stderr.splitlines()[1:] == [
         f"  downloaded  E01  {newer.name}",
         f"  skipped     E01  {older.name}",
+        "",
         "1 downloaded, 1 skipped",
     ]
 
@@ -171,6 +172,7 @@ def test_overwrite_deduplicates_normalized_extension_collisions(tmp_path):
     assert result.stderr.splitlines()[1:] == [
         f"  downloaded  E01  {newer.name}",
         f"  skipped     E01  {older.name}",
+        "",
         "1 downloaded, 1 skipped",
     ]
 
@@ -196,6 +198,7 @@ def test_failed_download_does_not_block_lower_ranked_candidate(tmp_path):
         f"  failed      E01  HTTP 503: {first.name}",
         f"  downloaded  E01  {second.name}",
         f"  skipped     E01  {third.name}",
+        "",
         "1 downloaded, 1 skipped, 1 failed",
     ]
 
@@ -215,5 +218,6 @@ def test_overwrite_skips_target_already_written_for_earlier_video(tmp_path):
     assert result.stderr.splitlines()[1:] == [
         f"  downloaded  E01  {subtitle.name}",
         f"  skipped     E01  {subtitle.name}",
+        "",
         "1 downloaded, 1 skipped",
     ]

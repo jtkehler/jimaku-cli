@@ -58,6 +58,7 @@ class Report:
     def summary(self) -> None:
         if self.started:
             tally = (f"{self.counts[o]} {o}" for o in OUTCOMES if self.counts[o])
+            print(file=sys.stderr)
             print(", ".join(tally), file=sys.stderr)
 
     @contextmanager

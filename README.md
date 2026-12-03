@@ -178,6 +178,7 @@ Show (https://jimaku.cc/entry/123) -> Season 01/
   downloaded  E07  [GroupA] Show - 07.srt
   synced      E07  offset +1.204s, scale 1.000
   missing     E08  no subtitles
+
 1 downloaded, 1 synced, 1 skipped, 1 missing
 ```
 

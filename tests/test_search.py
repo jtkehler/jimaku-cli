@@ -1201,9 +1201,10 @@ def test_search_can_download_after_selecting_releases(
     assert releases(command) == ["Group"]
     assert not {"--download", "--no-download", "-d", "--anime", "--no-anime"} & set(command)
     assert result.stdout.count("\n") == 1
-    assert result.stderr.splitlines()[-3:] == [
+    assert result.stderr.splitlines()[-4:] == [
         f"Show (https://jimaku.cc/entry/42) -> {tmp_path.name}/",
         "  downloaded  E01  [Group] Show - 01.srt",
+        "",
         "1 downloaded",
     ]
 
@@ -1248,8 +1249,9 @@ def test_search_propagates_download_failure(
     assert result.exit_code == 1
     assert result.stdout.startswith("jimaku download ")
     assert result.stdout.count("\n") == 1
-    assert result.stderr.splitlines()[-2:] == [
+    assert result.stderr.splitlines()[-3:] == [
         "  failed      E01  connection failed: [Group] Show - 01.srt",
+        "",
         "1 failed",
     ]
     assert "private" not in result.stderr
@@ -1401,7 +1403,7 @@ def test_search_download_runs_at_the_verbosity_search_was_given(
     assert "  downloaded  E01  [Group] Show - 01.srt" in lines
     # Episode 2 has no subtitle; the download reports that unless it is quiet.
     assert ("  missing     E02  no subtitles" in lines) == (flag == "-v")
-    assert lines[-1] == "1 downloaded, 1 missing"
+    assert lines[-2:] == ["", "1 downloaded, 1 missing"]
     # Search lists the entry and so does the download it runs: each is logged once.
     assert result.stderr.count("listing fixture") == (2 if flag == "-v" else 0)
     assert "--quiet" not in result.stdout and "--verbose" not in result.stdout

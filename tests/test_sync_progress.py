@@ -206,7 +206,7 @@ def test_the_syncing_line_is_drawn_and_then_replaced_by_its_row(
     drawn = frames(session)
     assert all(re.fullmatch(rf"  syncing     E01  [{SPINNER}]", frame) for frame in drawn), drawn
     # ...and is gone when the row is printed: the screen ends with the rows alone.
-    assert replay(terminal) == ([child.header, DOWNLOADED, outcome, tally], True)
+    assert replay(terminal) == ([child.header, DOWNLOADED, outcome, "", tally], True)
     assert NATIVE_BAR.encode() not in terminal
     assert b"fixture alignment" not in terminal
 
@@ -236,6 +236,7 @@ def test_a_filename_subject_is_drawn_as_text_and_leaves_the_spinner_room(child: 
             child.header,
             f"  downloaded  {shown}  {REMOTE}",
             f"  synced      {shown}  offset +1.204s, scale 1.000",
+            "",
             "1 downloaded, 1 synced",
         ],
         True,
@@ -286,6 +287,7 @@ def test_only_a_default_run_on_an_interactive_terminal_draws_the_line(
         DOWNLOADED,
         *([ALIGNMENT_LOG] if flags == ("-v",) else []),
         SYNCED,
+        "",
         "1 downloaded, 1 synced",
     ]
 
@@ -308,7 +310,7 @@ def test_search_download_with_sync_keeps_stdout_to_the_command(child: Child) -> 
     assert b"syncing" in terminal
     # After the pickers close, the screen holds the download's own lines and no frame.
     assert replay(terminal[terminal.index(header.encode()) :]) == (
-        [header, DOWNLOADED, SYNCED, "1 downloaded, 1 synced"],
+        [header, DOWNLOADED, SYNCED, "", "1 downloaded, 1 synced"],
         True,
     )
     assert (child.videos / REMOTE).read_text() == "synced"
