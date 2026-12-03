@@ -5,13 +5,11 @@ import typer
 
 from . import __version__
 from .api import JimakuClient
-from .colorscheme import configure_typer
 from .download import app as download_app
 from .output import diagnostics, log_error, show_diagnostics
 from .search import app as search_app
 from .state import Quiet, State, Verbose
 
-configure_typer()
 app = typer.Typer(
     no_args_is_help=True,
     context_settings={"help_option_names": ["--help", "-h"]},

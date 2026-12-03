@@ -400,7 +400,9 @@ has a test; do not drop one without reading it.
 
 **jimaku adds no color of its own.** Rows, the summary and `error:` lines are plain
 `print(..., file=sys.stderr)`. Color a library draws by itself is left alone: the transient
-line keeps Rich's defaults, and Rich honours `NO_COLOR`. Control characters in human lines and
+line and Typer's help keep Rich's defaults, and the fzf pickers keep fzf's. No `rich_utils`
+style is overridden and no `--color` or `--no-color` is passed to fzf; a fixed palette ignores
+the terminal's theme. Rich and fzf both honour `NO_COLOR`. Control characters in human lines and
 log lines are escaped with `inline()`, because filenames and API labels are untrusted.
 
 ## Current state

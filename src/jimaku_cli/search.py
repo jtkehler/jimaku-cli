@@ -15,7 +15,6 @@ import typer
 from iterfzf import BUNDLED_EXECUTABLE
 
 from .api import TRANSFER_ERRORS, Entry, JimakuClient
-from .colorscheme import FZF_COLORS
 from .download import (
     DEFAULT_DOWNLOAD_ALL,
     DEFAULT_FFSUBSYNC_ARGS,
@@ -315,11 +314,6 @@ def choose(
         for name, value in os.environ.items()
         if name not in {"FZF_DEFAULT_OPTS", "FZF_DEFAULT_OPTS_FILE"}
     }
-    color = (
-        "--no-color"
-        if env.get("NO_COLOR") or env.get("TERM") == "dumb"
-        else f"--color={FZF_COLORS}"
-    )
     header = (
         "Tab/Shift-Tab: mark in priority order; Enter: accept"
         if multi
@@ -339,7 +333,6 @@ def choose(
                 "--sort",
                 f"--prompt={message}: ",
                 f"--header={header}",
-                color,
                 "--delimiter=\t",
                 "--with-nth=2..",
                 "--height=40%",
