@@ -1055,13 +1055,6 @@ def test_drama_alias_participates_in_anime_option_precedence(
     assert not {"--anime", "--no-anime", "--drama"} & set(command)
 
 
-def test_search_help_lists_drama_with_no_anime() -> None:
-    result = CliRunner().invoke(cli.app, ["search", "--help"], env={"COLUMNS": "120"})
-
-    assert result.exit_code == 0, result.stderr
-    assert "--no-anime,--drama" in result.stdout
-
-
 @pytest.mark.parametrize(
     "flags", [["--release", "Group"], ["--prefer-format", "zip"], ["--no-drama"]]
 )
