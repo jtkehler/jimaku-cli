@@ -58,8 +58,11 @@ def search(
     anime: Annotated[
         bool,
         typer.Option(
+            "--anime/--no-anime",
+            # Leading space attaches --drama as a secondary (false) flag.
+            " /--drama",
             envvar="JIMAKU_SEARCH_ANIME",
-            help="Search anime entries; --no-anime searches live action.",
+            help="Search anime entries; --no-anime or --drama searches live action.",
         ),
     ] = True,
     prefer_format: Annotated[
@@ -218,7 +221,7 @@ def find_entries(client: JimakuClient, queries: list[str], *, anime: bool) -> li
             return entries
         message = f"no entries found for {query!r}"
         if anime:
-            message += ". Use --no-anime to search live action."
+            message += ". Use --no-anime or --drama to search live action."
         log_error(message)
 
 

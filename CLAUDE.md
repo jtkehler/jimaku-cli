@@ -105,7 +105,7 @@ Executable launch errors go through `log_error`. No failed selection emits a com
 a download.
 
 **Title search is genre-first, then one alternate, then user input.** Use Anitopy's title first
-for anime and GuessIt's first for `--no-anime`. If that title is unusable or the search returns no
+for anime and GuessIt's first for `--no-anime` / `--drama`. If that title is unusable or the search returns no
 entries, try the other parser's distinct, usable title. When automatic titles run out, ask for a
 `Search title:` and repeat manual searches until there are results or the user cancels. Manual
 queries retain the same anime/live-action filter. Never choose an entry automatically: the first
@@ -134,7 +134,7 @@ a `--download` run through the shared state. Neither is ever written into the em
 
 | Flag | Behavior |
 |---|---|
-| `--anime` / `--no-anime` | Restrict results to anime entries. On by default, because jimaku searches anime and live action separately. |
+| `--anime` / `--no-anime` / `--drama` | Restrict results to anime entries. On by default, because jimaku searches anime and live action separately; `--drama` is an alias for `--no-anime`. |
 | `--download` / `-d` | Print the command, then run the existing downloader with the selected entry, releases, and handling options. |
 | `--no-download` | Print the command without downloading. This is the default. |
 

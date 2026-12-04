@@ -273,18 +273,19 @@ def test_search_accumulates_releases_in_episode_order(tmp_path):
     assert not list(tmp_path.glob("*.srt"))
 
 
-@pytest.mark.parametrize("anime, query", [
-    (True, "Wedding Impossible 2024"),
-    (False, "Wedding Impossible"),
+@pytest.mark.parametrize("flag, anime, query", [
+    ("--anime", True, "Wedding Impossible 2024"),
+    ("--no-anime", False, "Wedding Impossible"),
+    ("--drama", False, "Wedding Impossible"),
 ])
 def test_search_uses_genre_specific_primary_title(
-    tmp_path: Path, anime: bool, query: str
+    tmp_path: Path, flag: str, anime: bool, query: str
 ) -> None:
     (tmp_path / "Wedding.Impossible.2024.S01E07.1080p.WEB-DL.mkv").touch()
     client = SearchClient([subtitle("[Group] Wedding Impossible - 07.srt")])
 
     result = CliRunner().invoke(
-        app, [str(tmp_path), "--anime" if anime else "--no-anime"],
+        app, [str(tmp_path), flag],
         obj=state(client), input="1\n1\n", catch_exceptions=False,
     )
 
@@ -504,22 +505,26 @@ def test_search_recovers_with_manual_title_when_parsing_fails(
     assert result.stdout.count("\n") == 1
 
 
-@pytest.mark.parametrize("anime", [True, False])
+@pytest.mark.parametrize("flag, anime", [
+    ("--anime", True),
+    ("--no-anime", False),
+    ("--drama", False),
+])
 def test_empty_results_suggest_live_action_only_for_anime_search(
-    tmp_path: Path, anime: bool
+    tmp_path: Path, flag: str, anime: bool
 ) -> None:
     (tmp_path / "Show - 01.mkv").touch()
     client = SearchClient([])
     client.entries = []
 
     result = CliRunner().invoke(
-        app, [str(tmp_path), "--anime" if anime else "--no-anime"], obj=state(client)
+        app, [str(tmp_path), flag], obj=state(client)
     )
 
     assert result.exit_code == 1
     assert result.stdout == ""
     assert "error: no entries found for 'Show'" in result.stderr
-    assert ("Use --no-anime to search live action" in result.stderr) is anime
+    assert ("Use --no-anime or --drama to search live action" in result.stderr) is anime
     assert client.searched == [("Show", anime)]
 
 
@@ -1014,7 +1019,52 @@ def test_cli_options_override_invalid_search_environment(
     assert list(tmp_path.iterdir()) == [video]
 
 
-@pytest.mark.parametrize("flags", [["--release", "Group"], ["--prefer-format", "zip"]])
+@pytest.mark.parametrize(
+    "env_anime, flags, expected_anime",
+    [
+        ("true", ["--drama"], False),
+        ("invalid", ["--drama"], False),
+        ("true", ["--drama", "--anime"], True),
+        ("false", ["--anime", "--drama"], False),
+        ("true", ["--no-anime", "--drama"], False),
+        ("true", ["--drama", "--no-anime"], False),
+    ],
+)
+def test_drama_alias_participates_in_anime_option_precedence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env_anime: str,
+    flags: list[str],
+    expected_anime: bool,
+) -> None:
+    (tmp_path / "Show - 01.mkv").touch()
+    client = SearchClient([subtitle("[Group] Show - 01.srt")])
+    monkeypatch.setenv("JIMAKU_SEARCH_ANIME", env_anime)
+
+    result = CliRunner().invoke(
+        app,
+        [str(tmp_path), *flags],
+        obj=state(client),
+        input="1\n1\n",
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert client.searched == [("Show", expected_anime)]
+    command = shlex.split(result.stdout)
+    assert not {"--anime", "--no-anime", "--drama"} & set(command)
+
+
+def test_search_help_lists_drama_with_no_anime() -> None:
+    result = CliRunner().invoke(cli.app, ["search", "--help"], env={"COLUMNS": "120"})
+
+    assert result.exit_code == 0, result.stderr
+    assert "--no-anime,--drama" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "flags", [["--release", "Group"], ["--prefer-format", "zip"], ["--no-drama"]]
+)
 def test_invalid_options_are_rejected_before_searching(tmp_path, flags):
     client = SearchClient([])
 
@@ -1199,7 +1249,9 @@ def test_search_can_download_after_selecting_releases(
     command = shlex.split(result.stdout)
     assert command[:3] == ["jimaku", "download", str(tmp_path.resolve())]
     assert releases(command) == ["Group"]
-    assert not {"--download", "--no-download", "-d", "--anime", "--no-anime"} & set(command)
+    assert not {
+        "--download", "--no-download", "-d", "--anime", "--no-anime", "--drama"
+    } & set(command)
     assert result.stdout.count("\n") == 1
     assert result.stderr.splitlines()[-4:] == [
         f"Show (https://jimaku.cc/entry/42) -> {tmp_path.name}/",

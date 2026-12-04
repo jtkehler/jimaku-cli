@@ -45,7 +45,7 @@ options take precedence; unset or empty variables use the built-in defaults.
 | Search option | Environment variable |
 |---|---|
 | `--download` / `--no-download` | `JIMAKU_SEARCH_DOWNLOAD` |
-| `--anime` / `--no-anime` | `JIMAKU_SEARCH_ANIME` |
+| `--anime` / `--no-anime` / `--drama` | `JIMAKU_SEARCH_ANIME` |
 | `--prefer-format` | `JIMAKU_SEARCH_PREFER_FORMAT` |
 | `--all` / `--no-all` | `JIMAKU_SEARCH_ALL` |
 | `--rename` / `-r` / `--no-rename` | `JIMAKU_SEARCH_RENAME` |
@@ -80,7 +80,7 @@ Subdirectories are not scanned.
 
 ```sh
 jimaku search . --rename --download  # choose an entry and releases, then download
-jimaku search . --no-anime           # search live action instead of anime
+jimaku search . --no-anime           # search live action instead of anime (or --drama)
 jimaku search . --no-download        # print a reusable command without downloading
 ```
 
@@ -127,7 +127,7 @@ Options shared by `search` and `download`:
   check the options you add. With sync on, search copies the string into its generated
   command, including values from `JIMAKU_SEARCH_FFSUBSYNC_ARGS`.
 
-All shared booleans default to false. Search alone accepts `--anime` / `--no-anime`
+All shared booleans default to false. Search alone accepts `--anime` / `--no-anime` / `--drama`
 (anime by default) and `--download` / `--no-download` (print-only by default).
 Explicit negative flags override enabled search preferences.
 
