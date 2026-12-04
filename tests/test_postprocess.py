@@ -8,13 +8,18 @@ from types import SimpleNamespace
 import pytest
 
 from jimaku_cli import postprocess
-from jimaku_cli.postprocess import AlignError, sync_subtitle, temporary_path
+from jimaku_cli.postprocess import (
+    AlignError,
+    AlignmentResult,
+    sync_subtitle,
+    temporary_path,
+)
 
 
 def test_temporary_path_reserves_unique_siblings(tmp_path: Path) -> None:
     subtitle = tmp_path / ("あ" * 82 + ".SRT")
-    first = temporary_path(subtitle, ".ffsubsync")
-    second = temporary_path(subtitle, ".ffsubsync")
+    first = temporary_path(subtitle, "ffsubsync")
+    second = temporary_path(subtitle, "ffsubsync")
     try:
         assert first != second
         assert first.parent == second.parent == subtitle.parent
@@ -151,34 +156,77 @@ def test_sync_subtitle_appends_split_ffsubsync_args(
 
     [arguments] = parsed
     assert arguments[:4] == [str(video), "-i", str(subtitle), "-o"]
-    assert arguments[5:] == expected
+    assert arguments[5:] == ["--skip-sync-on-low-quality", *expected]
     assert subtitle.read_text() == "synced"
 
 
-@pytest.mark.parametrize(
-    "offset, scale, expected",
-    [
-        (0.25, 1.001, (0.25, 1.001)),
-        (float("nan"), float("inf"), (None, None)),
-        (None, "unknown", (None, None)),
-    ],
-)
-def test_alignment_returns_available_metadata(
-    tmp_path,
-    monkeypatch,
-    offset,
-    scale,
-    expected,
-):
+def cues(shift: float) -> str:
+    """Sixty SRT cues at irregular intervals, moved `shift` seconds."""
+
+    def stamp(seconds: float) -> str:
+        minutes, seconds = divmod(seconds, 60)
+        return f"00:{int(minutes):02d}:{seconds:06.3f}".replace(".", ",")
+
+    blocks: list[str] = []
+    start = 5.0
+    for index in range(60):
+        length = 1.0 + index % 4 * 0.5
+        begin, end = stamp(start + shift), stamp(start + shift + length)
+        blocks.append(f"{index + 1}\n{begin} --> {end}\nline {index + 1}\n")
+        start += length + 2.0 + index * 7 % 11
+    return "\n".join(blocks)
+
+
+@pytest.fixture
+def late_subtitle(tmp_path: Path) -> tuple[Path, Path]:
+    """A subtitle 40 s behind its reference, which is past ffsubsync's 30 s limit.
+
+    The reference is a subtitle file, so real ffsubsync runs without ffmpeg.
+    """
+    reference = tmp_path / "reference.srt"
+    reference.write_text(cues(0))
+    subtitle = tmp_path / "late.srt"
+    subtitle.write_text(cues(40))
+    return subtitle, reference
+
+
+def test_sync_subtitle_keeps_the_download_when_ffsubsync_rejects_the_alignment(
+    late_subtitle: tuple[Path, Path],
+) -> None:
+    subtitle, reference = late_subtitle
+
+    with pytest.raises(AlignError):
+        sync_subtitle(subtitle, reference)
+
+    assert subtitle.read_text() == cues(40)
+    assert not list(subtitle.parent.glob(".ffsubsync-*"))
+
+
+def test_sync_subtitle_lets_ffsubsync_args_change_the_quality_limits(
+    late_subtitle: tuple[Path, Path],
+) -> None:
+    subtitle, reference = late_subtitle
+
+    result = sync_subtitle(
+        subtitle, reference, ffsubsync_args="--quality-max-offset-seconds 60"
+    )
+
+    assert result.offset_seconds == pytest.approx(-40, abs=0.05)
+    assert result.framerate_scale_factor == pytest.approx(1)
+    assert "00:00:05,000 --> 00:00:06,000" in subtitle.read_text()
+
+
+def test_alignment_has_no_metadata_when_ffsubsync_reports_none(tmp_path, monkeypatch):
+    """--extract-subs-from-stream succeeds without an offset or a scale."""
     subtitle = tmp_path / "Show.srt"
     subtitle.write_text("original")
 
     def backend(output):
-        output.write_text("synced")
+        output.write_text("extracted")
         return {
             "sync_was_successful": True,
-            "offset_seconds": offset,
-            "framerate_scale_factor": scale,
+            "offset_seconds": None,
+            "framerate_scale_factor": None,
         }
 
     monkeypatch.setattr(
@@ -187,9 +235,7 @@ def test_alignment_returns_available_metadata(
         lambda: (SimpleNamespace(run=backend), StubParser),
     )
     result = sync_subtitle(subtitle, tmp_path / "Show.mkv")
-    assert (result.offset_seconds, result.framerate_scale_factor) == expected
-    assert subtitle.read_text() == "synced"
-    assert not list(tmp_path.glob(".ffsubsync-*"))
+    assert result == AlignmentResult(None, None)
 
 
 @pytest.mark.parametrize("fails", [False, True])

@@ -45,8 +45,8 @@ already have a subtitle are left alone. Non-interactive and safe to re-run.
 | `--all` / `--no-all` | Download every matching release, each to its own file. Off by default: only the best match is written. Later explicit boolean settings win. |
 | `--rename` / `-r` | Name the subtitle after its video file. Off by default, which keeps the remote filename apart from lowercasing its extension. |
 | `--overwrite` | Re-download episodes that already have subtitles. |
-| `--sync` / `-s` | Time-align the subtitle against the video's audio, with ffsubsync. |
-| `--ffsubsync-args ARGS` | One quoted string of extra ffsubsync options, split with `shlex.split()` (never run by a shell) and appended after Jimaku's own video, input and output operands. Ignored without `--sync`. Not validated: the user is responsible for what it contains. |
+| `--sync` / `-s` | Time-align the subtitle against the video, with ffsubsync and ffsubsync's own quality gate. |
+| `--ffsubsync-args ARGS` | One quoted string of extra ffsubsync options, split with `shlex.split()` (never run by a shell) and appended after Jimaku's own video, input and output operands and its gate flag, so the user's options win. Ignored without `--sync`. Not validated: the user is responsible for what it contains. |
 
 ### `jimaku search [DIRECTORY]`
 
@@ -413,7 +413,27 @@ release selection with Esc back to entries and Ctrl-X finish, and opt-in downloa
 
 `--sync` runs ffsubsync over the subtitle that just downloaded, replacing it in place. The
 transient line says that a sync is running, not how far along it is: there is no percentage and
-no progress callback. `--ffsubsync-args` has no handling
+no progress callback.
+
+Jimaku adds one ffsubsync option, `--skip-sync-on-low-quality`, and chooses no ffsubsync option
+value. The gate's limits are ffsubsync's defaults: a score below 0, an offset over 30 s, or a
+framerate scale more than 0.1 from 1. The flag has no off form, so `--ffsubsync-args` cannot
+remove the gate. Jimaku passes no limit, so the limit options given there apply:
+`--quality-max-offset-seconds` and `--max-framerate-deviation` change the limits, and
+`--min-score` can only raise the score limit, because a negative score fails with or without
+the gate. A rejected sync is ffsubsync returning
+`sync_was_successful` false, the path a negative score already took: `AlignError`, the download
+kept, a `failed` row, and under `-v` ffsubsync's own warning with the reason. Jimaku runs no
+quality check of its own afterwards and has no score to check: `run()` returns only success, offset
+and scale.
+
+A wrong result inside ffsubsync's limits is still reported `synced`. A signs-only track taken
+as the reference produces one (Super Cub E01: scale 1.042, +12.3 s, a positive score). That is
+answered per series, with `--ffsubsync-args '--reference-stream s:1'` or
+`'--max-framerate-deviation 0.01'`, and not with a jimaku default: jimaku neither chooses the
+reference track nor tightens a limit.
+
+`--ffsubsync-args` has no handling
 around it: an option ffsubsync's parser rejects prints usage and ends the batch with exit 2.
 There is no `--dry-run`, no manual episode-number offset (absolute-vs-per-season numbering comes only from
 anime-relations), no format conversion, and no structured output. Authentication and search

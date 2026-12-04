@@ -120,14 +120,12 @@ Options shared by `search` and `download`:
   each release. Other formats remain eligible; files are not converted.
 - `--all` / `--no-all`: download every match instead of the best one per episode.
 - `--overwrite` / `--no-overwrite`: re-download existing targets.
-- `--sync` / `-s` / `--no-sync`: synchronize timing to the video's audio with ffsubsync.
+- `--sync` / `-s` / `--no-sync`: synchronize timing to the video with ffsubsync. See
+  [Syncing](#syncing).
 - `--ffsubsync-args`: extra ffsubsync options as one quoted string, split like a shell
-  command line but never run by a shell; ignored without `--sync`. For example,
-  `--sync --ffsubsync-args '--reference-stream 0:s:1 --no-fix-framerate'` syncs against
-  the video's second subtitle stream without framerate correction. Jimaku supplies the
-  video, input, and output itself and does not check the options you add. With sync on,
-  search copies the string into its generated command, including values from
-  `JIMAKU_SEARCH_FFSUBSYNC_ARGS`.
+  command line but never run by a shell; ignored without `--sync`. Jimaku does not
+  check the options you add. With sync on, search copies the string into its generated
+  command, including values from `JIMAKU_SEARCH_FFSUBSYNC_ARGS`.
 
 All shared booleans default to false. Search alone accepts `--anime` / `--no-anime`
 (anime by default) and `--download` / `--no-download` (print-only by default).
@@ -142,6 +140,32 @@ limitations. Use `jimaku search --help` or `jimaku download --help` for all opti
 Every request to jimaku.cc identifies itself as
 `User-Agent: jimaku-cli/<version> (https://github.com/jtkehler/jimaku-cli)`,
 as jimaku's API documentation asks of clients.
+
+### Syncing
+
+`--sync` runs ffsubsync on each subtitle after it downloads. ffsubsync syncs against an
+embedded text subtitle track when the video has one, and against the audio otherwise.
+
+Jimaku passes ffsubsync the video, the subtitle, the output and one option,
+`--skip-sync-on-low-quality`. That is ffsubsync's own check for unattended runs, and
+jimaku sets none of its limits. With ffsubsync's defaults, a result is rejected when its
+score is negative, its offset is over 30 seconds, or its framerate scale is more than
+0.1 from 1. A rejected subtitle is kept as downloaded and reported as
+`failed  E07  alignment failed (AlignError): ...`. `--verbose` shows ffsubsync's reason.
+
+Jimaku chooses no other ffsubsync option. Yours go in `--ffsubsync-args`. They come
+last, so your value wins when an option is given twice.
+
+- **A subtitle that really is more than 30 seconds off** is rejected until you raise the
+  limit. ffsubsync also searches only 60 seconds each way, so past that raise both:
+  `--ffsubsync-args '--max-offset-seconds 90 --quality-max-offset-seconds 90'`.
+- **A signs-and-songs track can be taken as the reference.** The result is then wrong
+  and can still pass the check. For such a series, name the dialogue track with
+  `--ffsubsync-args '--reference-stream s:1'` (the second subtitle track; the count
+  starts at 0 and includes image tracks). Or use
+  `--ffsubsync-args '--max-framerate-deviation 0.01'`: it rejects the wrong result and
+  the subtitle stays as downloaded, but it also rejects a real framerate correction
+  larger than 1%.
 
 ## Scripts and cron
 

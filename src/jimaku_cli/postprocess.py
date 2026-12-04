@@ -1,6 +1,5 @@
 import contextlib
 import io
-import math
 import os
 import shlex
 import shutil
@@ -8,13 +7,11 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-__all__ = ["AlignmentResult", "sync_subtitle"]
-
 
 @dataclass(frozen=True)
 class AlignmentResult:
-    offset_seconds: float | None = None
-    framerate_scale_factor: float | None = None
+    offset_seconds: float | None
+    framerate_scale_factor: float | None
 
 
 class AlignError(Exception):
@@ -29,22 +26,11 @@ def _load_ffsubsync():
     return ffsubsync, make_parser
 
 
-def _finite_number(value: object) -> float | None:
-    if (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    ):
-        return float(value)
-    return None
-
-
 def temporary_path(subtitle: Path, marker: str) -> Path:
     """Reserve a unique sibling temporary with the subtitle's format suffix."""
-    prefix = f".{marker.strip('.')}-"
     with tempfile.NamedTemporaryFile(
         dir=subtitle.parent,
-        prefix=prefix,
+        prefix=f".{marker}-",
         suffix=subtitle.suffix.casefold(),
         delete=False,
     ) as file:
@@ -59,24 +45,29 @@ def sync_subtitle(
 ) -> AlignmentResult:
     """Align subtitle timing to video with ffsubsync.
 
-    Replaces original subtitle on successful align. `ffsubsync_args` is a quoted
-    string of extra ffsubsync options, split like a shell but never run by one.
+    Replaces original subtitle on successful align. A result that ffsubsync's
+    quality gate rejects raises `AlignError` and leaves the subtitle as it was.
+    `ffsubsync_args` is a quoted string of extra ffsubsync options, split like a
+    shell but never run by one.
     """
-    synced = temporary_path(subtitle, ".ffsubsync")
+    synced = temporary_path(subtitle, "ffsubsync")
     try:
         backend, make_parser = _load_ffsubsync()
+        # The gate is ffsubsync's own, at ffsubsync's limits: jimaku passes none,
+        # so the user's options set them. The flag itself has no off form.
         args = make_parser().parse_args(
-            [str(video), "-i", str(subtitle), "-o", str(synced)]
-            + shlex.split(ffsubsync_args)
+            [
+                str(video), "-i", str(subtitle), "-o", str(synced),
+                "--skip-sync-on-low-quality",
+                *shlex.split(ffsubsync_args),
+            ]
         )
         # ffsubsync draws its own tqdm bar on stderr; the caller shows a spinner.
         with contextlib.redirect_stderr(io.StringIO()):
             result = backend.run(args)
-        if (
-            not result.get("sync_was_successful")
-            or not synced.exists()
-            or synced.stat().st_size == 0
-        ):
+        # ffsubsync can report success and write nothing, as
+        # --suppress-output-if-offset-less-than does.
+        if not result.get("sync_was_successful") or synced.stat().st_size == 0:
             raise AlignError(
                 f"ffsubsync could not sync {subtitle.name} to {video.name}"
             )
@@ -85,6 +76,6 @@ def sync_subtitle(
     finally:
         synced.unlink(missing_ok=True)
     return AlignmentResult(
-        offset_seconds=_finite_number(result.get("offset_seconds")),
-        framerate_scale_factor=_finite_number(result.get("framerate_scale_factor")),
+        offset_seconds=result.get("offset_seconds"),
+        framerate_scale_factor=result.get("framerate_scale_factor"),
     )
