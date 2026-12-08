@@ -89,6 +89,59 @@ such entries. 21 of the 39 are live-action series whose files are named `＃01`,
 `水曜日の情事 ＃01.srt`: real episodes that neither parser reads. The rule would hand
 every video of those series the whole listing.
 
+#### Measured on the corpus, 2026-12-07
+
+Each subtitle name stood in for a video of the same name, with its extension changed to
+`.mkv`. Local video names can differ, so the per-name counts are estimates. The
+per-entry counts read remote names only and are exact for the corpus.
+
+**The trigger is a full date as well as a CRC.** Of eight names tested, GuessIt typed a
+name as an episode only when it held a full date such as `(2013.08.24)` or a CRC. The
+same name with the date cut to a year, or with the CRC removed, typed as a movie.
+
+**What fails in the 192 entries.** 138 of 6,506 names, in 20 entries:
+
+| Names | Kind | Examples |
+|---:|---|---|
+| 98 | An episode whose number neither parser reads as one integer | `SUPER SHIRO #01-02_2022-02-28`, `GARO - E01-02 [TV]`, `極工夫道.S01.エピソード1` |
+| 21 | An episode named by its air date | `Downtown no Gaki no Tsukai ya Arahende!! - 05-24-15 (NTV)`, `警視庁考察一課[終][字]-2022-12-26-JPTVclub` |
+| 7 | A film or special that is its entry's only work, in 6 entries | `One Piece Episode Of Merry … (2013.08.24)`, `[Erai-raws] Bright Samurai Soul - ONA […][A147B2FF]` |
+| 12 | A film or special inside a series entry | the six Go-Busters films in entry 50, `(2014.06.30)_HERO（映画）` |
+
+The first two rows are the intended error. The last two are the false `failed` row.
+
+**Letting every unreadable video through is not the fix.** With the whole listing, 6 of
+the 138 names would have one candidate, 2 would have two to five, and 130 would have six
+or more. The video then takes the top-ranked file of another episode or film, and the run
+reports `downloaded`.
+
+**The numberless path already does that.** 513 names in the same entries have no parsed
+episode and `type="movie"`, so they receive the whole listing today. 493 of them would
+have six or more candidates. 479 of the 513 are fullwidth `＃01` names.
+
+**Most of those names are one reader gap.** After Unicode NFKC normalization, which
+turns `＃` into `#`, `parse_episode` reads a number from 475 of the 513. Names with no
+parsed episode fall from 651 to 176. Entries with no readable remote episode fall from
+39 to 18: 14 hold one work, two hold two, and two hold more. Those two are Gokukufudou,
+with ten `エピソード1` episodes, and entry 50, with seven film files. The candidate rule
+would still hand every video of those two the whole listing.
+
+### Research direction, not decided
+
+- Normalize names before parsing, on both the video and the remote side. `Listing` would
+  then no longer read a remote name exactly as jimaku's `?episode=` filter does.
+- Then let the listing decide in place of GuessIt's `type`: an unreadable video receives
+  the whole listing only when no remote file of the entry reads an episode, and fails
+  otherwise. This also fails `魔法使いの嫁.S01OVA01` in a series entry, which takes the
+  whole listing today: the fault that issue 2 opens with.
+- A remote film whose name reads as numbered, such as `Kikaider 01`, would make its
+  entry count as having episodes. The result is a `failed` row, not a wrong download.
+- Reporting an unreadable video as `missing` would stop one extras file from failing
+  every cron run. It would also hide a misnamed new episode under `--quiet`.
+- subliminal refuses the same case: `Episode.fromguess` raises `GuessingError` when a
+  guess typed as an episode has no `episode`.[4] It has no whole-listing path, so this
+  is weak evidence for jimaku. One project was checked.
+
 ## 3. Download walks videos in lexical order
 
 Location: `download.py`, video discovery.
@@ -268,6 +321,41 @@ file labels only. Applying both at once is never right.
 Unresolved policy: what to assume when neither the directory nor the release gives
 evidence. Falling back to the current rule keeps today's behavior.
 
+## 9. Anitopy raises on a name that ends in an episode or volume keyword
+
+Location: `parser.py`, `parse_episode` and `parse_episode_range`; `search.py`, the
+directory sort and the title lookup.
+
+Found on 2026-12-07 with made-up names, not in real data: none of the corpus's 6,735
+subtitle names raises.
+
+Anitopy 2.1.1 raises `AttributeError` when the last token before the extension is a
+keyword that expects a number after it:
+
+```text
+Show Ep.mkv
+Show - Episode.mkv
+Show Vol.mkv
+[Group] Show Ep.mkv
+```
+
+The cause is in the dependency. `parser_number.check_extent_keyword` reads
+`next_token.category` before it tests whether a next token exists. `Show Ep 01.mkv` and
+`Show Episode 1.mkv` parse normally.
+
+Nothing catches it, so the run ends with a traceback:
+
+- `download` and `search` catch only `ValueError` around `video_episode`. One such video
+  ends the batch, against "one bad file must not abort the batch".
+- `search` sorts the directory with `parse_episode` and reads the first video's title
+  with `anitopy.parse`, outside any handler.
+- `parse_episode_range` raises on the same names with a subtitle extension.
+  `Listing.fetch` reads every remote file of an entry not flagged as a movie, and
+  `download` catches only transfer errors around it. One such remote file would therefore
+  fail every run against its entry. This follows from the code; it was not run end to end.
+
+No workaround is in place.
+
 ## Verification context
 
 - Review baseline: 223 passing tests and the malformed-episode failure above.
@@ -281,3 +369,4 @@ evidence. Falling back to the current rule keeps today's behavior.
 [1] https://github.com/Rapptz/jimaku/blob/02f081992540923064bf09c1543bab5ea388da03/src/routes/entry.rs
 [2] https://github.com/Rapptz/jimaku/blob/02f081992540923064bf09c1543bab5ea388da03/src/routes/api/entries.rs
 [3] https://github.com/Rapptz/jimaku/blob/59f60ed10c441259cdabe9577819ad2df85c6164/src/routes/api/entries.rs
+[4] https://github.com/Diaoul/subliminal/blob/main/src/subliminal/video.py (read on 2026-12-07)
