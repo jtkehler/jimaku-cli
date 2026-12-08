@@ -8,7 +8,7 @@ import typer
 from . import postprocess
 from .api import TRANSFER_ERRORS, FileEntry
 from .output import Report, cause_chain, describe, log_error
-from .parser import Listing, is_episode_type, parse_episode, parse_release
+from .parser import Listing, parse_release, video_episode
 from .state import Quiet, State, Verbose
 
 logger = logging.getLogger(__name__)
@@ -133,11 +133,12 @@ def download(
 
     downloaded: set[Path] = set()
     for video in videos:
-        episode = parse_episode(video.name)
-        subject = f"E{episode:02d}" if episode is not None else video.name
-        if episode is None and is_episode_type(video.name):
-            report.row("failed", subject, "could not determine an episode number")
+        try:
+            episode = video_episode(listing, video.name)
+        except ValueError:
+            report.row("failed", video.name, "could not determine an episode number")
             continue
+        subject = f"E{episode:02d}" if episode is not None else video.name
         candidates = listing.for_episode(episode)
         filtered = filter_release(candidates, release, prefer_format)
         to_download = filtered if download_all else filtered[:1]

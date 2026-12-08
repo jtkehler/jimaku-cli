@@ -17,7 +17,7 @@ from requests.adapters import HTTPAdapter
 from typer.testing import CliRunner, Result
 
 from jimaku_cli import cli, postprocess
-from jimaku_cli.api import Entry, FileEntry, JimakuError
+from jimaku_cli.api import Entry, EntryFlags, FileEntry, JimakuError
 from jimaku_cli.download import app
 from jimaku_cli.output import LOGGED
 from jimaku_cli.search import app as search_app
@@ -83,6 +83,7 @@ class StubClient:
 
     api_key = "fixture-key"
     entry_name = "Show"
+    entry_flags = EntryFlags()
 
     def __init__(
         self,
@@ -94,7 +95,7 @@ class StubClient:
         self.downloaded: list[Path] = []
 
     def get_entry(self, entry_id: int) -> Entry:
-        return Entry(entry_id, self.entry_name, "2026-01-01T00:00:00Z")
+        return Entry(entry_id, self.entry_name, "2026-01-01T00:00:00Z", self.entry_flags)
 
     def get_files(self, entry_id: int) -> list[FileEntry]:
         if isinstance(self.listing, Exception):
@@ -569,6 +570,59 @@ def test_a_season_directory_does_not_make_a_numberless_video_an_episode(tmp_path
     assert result.exit_code == 0, result.stderr
     assert (directory / subtitle_name(1)).exists()
     assert result.stderr.splitlines()[0] == header(directory)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "[Okay-Subs] The Girl Who Leapt Through Time (2006) (BD 1080p) [97C1E39D].mkv",
+        "[Erai-raws] Ginga Tokkyuu Milky Subway - Movie"
+        + " [1080p NF WEBRip HEVC EAC3][MultiSub][8FD0FB43].mkv",
+    ],
+)
+def test_a_movie_entry_takes_a_video_guessit_types_as_an_episode(
+    tmp_path: Path, name: str
+) -> None:
+    """A bracketed group and a CRC are enough for GuessIt to call a name an episode."""
+    _ = (tmp_path / name).write_bytes(b"")
+    client = StubClient([named("Movie (BD 1080p).srt")])
+    client.entry_flags = EntryFlags(anime=True, movie=True)
+
+    result = run(tmp_path, client)
+
+    assert result.stderr.splitlines() == [
+        header(tmp_path),
+        row("downloaded", name, "Movie (BD 1080p).srt"),
+        "",
+        "1 downloaded",
+    ]
+    assert result.exit_code == 0
+
+
+def test_a_movie_entry_reads_no_episode_number_from_a_video(tmp_path: Path) -> None:
+    _ = (tmp_path / "Pocket Monsters Movie 07.mkv").write_bytes(b"")
+    client = StubClient([named("Pocket Monsters Movie 07.srt")])
+    client.entry_flags = EntryFlags(anime=True, movie=True)
+
+    result = run(tmp_path, client)
+
+    assert result.stderr.splitlines()[1] == row(
+        "downloaded", "Pocket Monsters Movie 07.mkv", "Pocket Monsters Movie 07.srt"
+    )
+    assert result.exit_code == 0
+
+
+def test_an_unreadable_episode_number_fails_outside_a_movie_entry(tmp_path: Path) -> None:
+    _ = (tmp_path / "Show.S01.mkv").write_bytes(b"")
+
+    result = run(tmp_path, StubClient([remote(1)]))
+
+    assert result.stderr.splitlines()[1:] == [
+        row("failed", "Show.S01.mkv", "could not determine an episode number"),
+        "",
+        "1 failed",
+    ]
+    assert result.exit_code == 1
 
 
 def test_the_header_names_the_resolved_directory(library, monkeypatch):

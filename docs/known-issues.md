@@ -62,6 +62,33 @@ Unresolved policy: bare `86.mkv` could be a title or an episode. Broad English
 support boundary. The research candidate passed 24 filename cases, not every
 possible naming convention.
 
+### The converse: a numberless video typed as an episode
+
+Found on 2026-12-05, not while reviewing `b00da25`. GuessIt types a name that has a
+bracketed group and a CRC as an episode, with or without a number. These two movies
+have no parsed episode and `type="episode"`, so each got
+`failed … could not determine an episode number` and the run exited 1:
+
+```text
+[Okay-Subs] The Girl Who Leapt Through Time (2006) (BD 1080p) [97C1E39D].mkv
+[Erai-raws] Ginga Tokkyuu Milky Subway - Movie [1080p NF WEBRip HEVC EAC3][MultiSub][8FD0FB43].mkv
+```
+
+**Resolved for movie entries.** The entry's type decides: an entry flagged as a movie
+has no episodes, so `video_episode` reads none of its videos' filenames and
+`Listing.fetch` reads none of its remote files. Both names above download from a movie
+entry.
+
+**Still open for other entries.** A numberless `[Group] … [CRC]` video in an entry not
+flagged as a movie, such as a fansub-named OVA, still gets the false `failed` row.
+
+Entry data cannot settle that case. The candidate rule is "no remote file of this entry
+has a readable episode number, so the entry has no episodes". The corpus (346 entries
+fetched on 2026-08-21, 192 of them not flagged as a movie and holding subtitles) has 39
+such entries. 21 of the 39 are live-action series whose files are named `＃01`, as in
+`水曜日の情事 ＃01.srt`: real episodes that neither parser reads. The rule would hand
+every video of those series the whole listing.
+
 ## 3. Download walks videos in lexical order
 
 Location: `download.py`, video discovery.

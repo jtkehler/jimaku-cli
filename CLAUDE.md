@@ -201,9 +201,18 @@ directory's videos are sorted by episode number and all of them stay in the list
 that have none. A file with no episode number receives the entry's whole listing, which is what
 makes a movie directory work. A file that clearly is an episode but whose number can't be read is
 the error case: report it and continue. Non-integer episodes (`03.5`, `SP01`, OVA, NCOP) aren't
-parsed as episode numbers, so they take the numberless path too. Both commands classify a video by
-its filename alone, through `parser.py`: GuessIt also reads directories, and a parent such as
-`Season 1` would turn a movie into an episode with an unreadable number.
+parsed as episode numbers, so they take the numberless path too.
+
+**The entry's type decides whether anything is read for an episode.** An entry flagged as a movie
+has no episodes, so neither its videos nor its remote files are read for one: every video receives
+the whole listing and is reported by its filename, whatever number its name holds. A filename
+cannot settle this, because GuessIt types a name with a bracketed group and a CRC as an episode
+with or without a number. Both commands ask `video_episode` in `parser.py`, which holds this
+rule. For an entry not flagged as a movie, it classifies a video by its filename alone: GuessIt
+also reads directories, and a parent such as `Season 1` would turn a movie into an episode with
+an unreadable number.
+`search` still sorts the directory by parsed number before any entry is chosen; that number orders
+the walk and nothing else.
 
 Numberless files need a defined position in that sort rather than an incidental one, because
 `search` reads the first item in the list to derive its search title and its first prompt.
@@ -234,7 +243,8 @@ subtitles. `--all` keeps nonpreferred formats too.
 **`search` and `download` must decide identically.** The wizard's fast-forward asks the same
 question `download` asks — does any file for this episode match the patterns so far — and the two
 have to answer it the same way, or the emitted command won't reproduce the session. One matcher,
-used by both; episode matching is likewise shared through `parser.Listing`.
+used by both; episode matching is likewise shared through `parser.Listing`, and the entry-type
+rule through `video_episode`.
 
 **An unparseable release becomes a regex.** jimaku's dominant naming, the parenthesized
 `(CR 1920x1080 x264 AAC)` form, doesn't reliably resolve to a release group or streaming service, so

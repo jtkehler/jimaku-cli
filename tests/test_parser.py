@@ -7,8 +7,9 @@ from typing import Any
 import pytest
 import typer
 
+from jimaku_cli import parser
 from jimaku_cli.api import Entry, EntryFlags, FileEntry, JimakuClient, JimakuError
-from jimaku_cli.parser import Listing, parse_episode_range
+from jimaku_cli.parser import Listing, parse_episode_range, video_episode
 
 from .helpers import logging_session
 
@@ -143,19 +144,47 @@ def test_each_relation_range_type_renumbers(
     assert names(listing.for_episode(episode)) == files[:1]
 
 
-def test_movies_and_numberless_videos_receive_the_whole_listing() -> None:
+def test_numberless_videos_receive_the_whole_listing() -> None:
     files = ["Show - 01.srt", "Show - OVA.srt"]
-    movie = RelationsClient(files, {"200": [RULE]})
-
-    assert names(Listing.fetch(movie, entry(movie=True)).for_episode(13)) == files
-    assert movie.requests == ["files"]
-
     client = RelationsClient(files)
     listing = Listing.fetch(client, entry(anilist_id=None))
 
     assert names(listing.for_episode(None)) == files
     assert names(listing.for_episode(1)) == ["Show - 01.srt"]
     assert client.requests == ["files"]
+
+
+def test_a_movie_entry_reads_no_remote_file_for_an_episode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def read(filename: str) -> tuple[int, int] | None:
+        raise AssertionError(f"read {filename} for an episode")
+
+    monkeypatch.setattr(parser, "parse_episode_range", read)
+    files = ["Show - 01.srt", "Show - OVA.srt"]
+
+    client = RelationsClient(files, {"200": [RULE]})
+
+    listing = Listing.fetch(client, entry(movie=True))
+
+    assert names(listing.for_episode(13)) == files
+    assert client.requests == ["files"]
+
+
+def test_video_episode_classifies_numbered_numberless_and_unreadable() -> None:
+    series = Listing([], [], movie=False)
+
+    assert video_episode(series, "Show - 13.mkv") == 13
+    assert video_episode(series, "A Silent Voice.mkv") is None
+    with pytest.raises(ValueError):
+        _ = video_episode(series, "Show.S01.mkv")
+
+
+def test_video_episode_reads_no_filename_for_a_movie_listing() -> None:
+    movie = Listing([], [], movie=True)
+
+    assert video_episode(movie, "Pocket Monsters Movie 07.mkv") is None
+    assert video_episode(movie, "Show.S01.mkv") is None
 
 
 @pytest.mark.parametrize(

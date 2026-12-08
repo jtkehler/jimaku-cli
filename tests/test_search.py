@@ -737,6 +737,22 @@ def test_unreadable_episode_is_not_treated_as_a_movie(tmp_path):
     assert client.listed == [42]
 
 
+def test_a_movie_entry_takes_a_video_guessit_types_as_an_episode(tmp_path: Path) -> None:
+    video = "[Okay-Subs] The Girl Who Leapt Through Time (2006) (BD 1080p) [97C1E39D].mkv"
+    (tmp_path / video).touch()
+    client = SearchClient([subtitle("[Group] The Girl Who Leapt Through Time (BD 1080p).srt")])
+    client.entries = [
+        Entry(42, "Show", "2026-01-01T00:00:00Z", EntryFlags(anime=True, movie=True))
+    ]
+
+    result = CliRunner().invoke(app, [str(tmp_path)], obj=state(client), input="1\n1\n")
+
+    assert result.exit_code == 0, result.stderr
+    command = shlex.split(result.stdout)
+    assert command[command.index("--id") + 1] == "42"
+    assert "could not determine an episode number" not in result.stderr
+
+
 def test_movie_search_defaults_to_current_directory(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "A Silent Voice.MKV").touch()

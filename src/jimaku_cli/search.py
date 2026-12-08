@@ -27,7 +27,7 @@ from .download import (
     filter_release,
 )
 from .output import describe, inline, log_error
-from .parser import Listing, is_episode_type, parse_episode, parse_release
+from .parser import Listing, parse_episode, parse_release, video_episode
 from .state import Quiet, State, Verbose
 
 app = typer.Typer()
@@ -120,8 +120,8 @@ def search(
     state: State = ctx.obj
     client = state.client
     try:
-        videos: list[tuple[Path, int | None]] = [
-            (path, parse_episode(path.name))
+        videos = [
+            path
             for path in directory.iterdir()
             if path.is_file() and path.suffix.lower() in VIDEO_EXTS
         ]
@@ -132,8 +132,8 @@ def search(
         log_error(f"no video files in {directory}")
         raise typer.Exit(1)
     # Numbered episodes first; numberless movies/specials last, ordered by name.
-    videos.sort(key=lambda item: (item[1] is None, item[1] or 0, item[0].name))
-    first = videos[0][0]
+    videos.sort(key=lambda path: ((ep := parse_episode(path.name)) is None, ep or 0, path.name))
+    first = videos[0]
     titles: list[object] = [
         (anitopy.parse(first.name) or {}).get("anime_title"),
         guessit.guessit(first.name).get("title"),
@@ -227,14 +227,16 @@ def find_entries(client: JimakuClient, queries: list[str], *, anime: bool) -> li
 
 def choose_releases(
     listing: Listing,
-    videos: list[tuple[Path, int | None]],
+    videos: list[Path],
     prefer_format: str,
 ) -> list[str] | None:
     """Prompt only for episodes the releases so far miss; None means choose another entry."""
     releases: list[str] = []
     failed = False
-    for video, episode in videos:
-        if episode is None and is_episode_type(video.name):
+    for video in videos:
+        try:
+            episode = video_episode(listing, video.name)
+        except ValueError:
             log_error(f"{video.name}: could not determine an episode number")
             failed = True
             continue

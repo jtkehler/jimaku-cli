@@ -105,6 +105,8 @@ exactly, ignoring case; prefix with `re:` to match filenames with a regex.
 Existing output files are skipped unless `--overwrite` is set.
 
 Each run fetches the entry's file list once and matches episode numbers locally.
+An entry that jimaku flags as a movie skips episode matching, so every video is offered
+the entry's whole file list.
 jimaku's anime-relations rules renumber remote files as the site's own episode filter
 does, so a per-season `- 01` also matches a remote file numbered `13`. The video's
 number is not renumbered: an absolute `- 13` does not find a remote `S02E01`, and where

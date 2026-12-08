@@ -63,15 +63,21 @@ class Listing:
     """An entry's files, each read once for the episodes it covers."""
 
     files: list[FileEntry]
-    ranges: list[list[tuple[int, int]]]  # Parallel to `files`: own range, then any renumbered one.
+    # Empty for movies; otherwise parallel to `files`: own range, then any renumbered one.
+    ranges: list[list[tuple[int, int]]]
     movie: bool
 
     @classmethod
     def fetch(cls, client: JimakuClient, entry: Entry) -> Listing:
-        """One listing request, plus anime relations when the entry can be renumbered."""
+        """One listing request, plus anime relations when the entry can be renumbered.
+
+        A movie entry has no episodes, so its files are never read for one.
+        """
         files = client.get_files(entry.id)
+        if entry.flags.movie:
+            return cls(files, [], movie=True)
         rules = load_rules(client, entry)
-        return cls(files, [_readings(file.name, rules) for file in files], entry.flags.movie)
+        return cls(files, [_readings(file.name, rules) for file in files], movie=False)
 
     def for_episode(self, episode: int | None) -> list[FileEntry]:
         """Files for a video's episode; all of them for numberless videos and movies.
@@ -112,6 +118,21 @@ def is_episode_type(filename: str) -> bool:
     `Season 1` would make a movie or special look like an episode.
     """
     return guessit.guessit(filename).get("type") == "episode"
+
+
+def video_episode(listing: Listing, filename: str) -> int | None:
+    """A video's episode number; None for movie listings and numberless videos.
+
+    A movie listing has no episodes, so `filename` is not parsed. Otherwise, an
+    episode filename whose number cannot be parsed raises ValueError. Pass the
+    bare filename: guessit also reads directories.
+    """
+    if listing.movie:
+        return None
+    episode = parse_episode(filename)
+    if episode is None and is_episode_type(filename):
+        raise ValueError(filename)
+    return episode
 
 
 def parse_episode_range(filename: str) -> tuple[int, int] | None:
@@ -163,9 +184,9 @@ def renumber(rules: Sequence[Rule], episode: int) -> int | None:
 def load_rules(client: JimakuClient, entry: Entry) -> list[Rule]:
     """anime-relations rules renumbering this entry's episodes within the entry.
 
-    Movies and entries without an AniList ID have none and make no request.
+    Entries without an AniList ID have none and make no request.
     """
-    if entry.anilist_id is None or entry.flags.movie:
+    if entry.anilist_id is None:
         return []
     relations = _relations(client)
     return [
