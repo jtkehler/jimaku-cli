@@ -8,7 +8,7 @@ import typer
 from . import postprocess
 from .api import TRANSFER_ERRORS, FileEntry
 from .output import Report, cause_chain, describe, log_error
-from .parser import Listing, parse_release, video_episode
+from .parser import Listing, normalize, parse_release, video_episode
 from .state import Quiet, State, Verbose
 
 logger = logging.getLogger(__name__)
@@ -220,13 +220,14 @@ def match(pattern: str, filename: str, *, movie: bool) -> bool:
     """Return whether a subtitle matches one `--release` pattern.
 
     If the pattern starts with `re:`, search the original filename with the
-    remaining regex. A plain name must match the parsed release group exactly,
-    or the streaming service if no group was found. Both checks ignore case.
+    remaining regex. After NFKC normalization, a plain name must match the
+    parsed release group exactly, or the streaming service if no group was
+    found. Both checks ignore case.
     """
     if pattern.startswith("re:"):
         return re.search(pattern[3:], filename, re.IGNORECASE) is not None
     release = parse_release(filename, movie=movie)
-    return release is not None and pattern.lower() == release.lower()
+    return release is not None and normalize(pattern).lower() == release.lower()
 
 
 def filter_release(

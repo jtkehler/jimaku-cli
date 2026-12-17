@@ -101,7 +101,9 @@ jimaku download . --id 123 --release "GroupA" --release "GroupB" --rename
 ```
 
 Release patterns are ordered preferences. Plain names match the parsed release
-exactly, ignoring case; prefix with `re:` to match filenames with a regex.
+exactly after Unicode NFKC normalization, so `ＡＢＣ` and `ABC` are equivalent.
+Prefix a pattern with `re:` to search the original filename with a regex.
+Both forms ignore case.
 Existing output files are skipped unless `--overwrite` is set.
 
 Each run fetches the entry's file list once and matches episode numbers locally.

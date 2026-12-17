@@ -429,6 +429,27 @@ def test_saved_sdh_selection_reports_an_unmatched_release(tmp_path: Path, movie:
     assert not client.downloaded
 
 
+@pytest.mark.parametrize(
+    "pattern, expected",
+    [
+        ("ＡＢＣ", ["abc", "ＡＢＣ"]),
+        ("abc", ["abc", "ＡＢＣ"]),
+        ("re:ＡＢＣ", ["ＡＢＣ"]),
+        ("re:ABC", ["abc"]),
+    ],
+)
+def test_release_normalizes_plain_names_only(
+    tmp_path: Path, pattern: str, expected: list[str]
+) -> None:
+    (tmp_path / "Show - 01.mkv").touch()
+    client = StubClient([named("[abc] Show - 01.srt"), named("[ＡＢＣ] Show - 01.srt")])
+
+    result = run(tmp_path, client, "--all", release=pattern)
+
+    assert result.exit_code == 0, result.stderr
+    assert client.downloaded == [tmp_path / f"[{group}] Show - 01.srt" for group in expected]
+
+
 # What must never be printed.
 
 
