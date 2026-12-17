@@ -48,9 +48,7 @@ def invoke(directory, client, *flags):
 
 @pytest.mark.parametrize("suffix", [".SRT", ".Ass", ".SSA", ".VTT", ".SUB"])
 @pytest.mark.parametrize("rename", [False, True])
-def test_download_normalizes_only_the_final_extension(tmp_path, monkeypatch, suffix, rename):
-    # Release parsing is independent of the output extension contract.
-    monkeypatch.setattr("jimaku_cli.download.parse_release", lambda name: "Group")
+def test_download_normalizes_only_the_final_extension(tmp_path, suffix, rename):
     video = tmp_path / "[Group] Show - 01 [1080p].MKV"
     video.write_bytes(b"video")
     remote_stem = "[Group] Show - 01.WEB.JA"
@@ -81,6 +79,19 @@ def test_normalized_output_is_used_for_skip_existing(tmp_path):
     assert existing.read_bytes() == b"existing"
     assert "  skipped     E01  [Group] Show - 01.SRT" in result.stderr.splitlines()
     assert not (tmp_path / client.file.name).exists()
+
+
+@pytest.mark.parametrize("group", ["My／Group", "My＼Group"])
+def test_rename_keeps_fullwidth_separators_in_the_sidecar_name(
+    tmp_path: Path, group: str
+) -> None:
+    (tmp_path / "Show - 01.mkv").touch()
+    client = DownloadClient(f"[{group}] Show - 01.srt")
+
+    result = invoke(tmp_path, client, "--rename")
+
+    assert result.exit_code == 0, result.stderr
+    assert client.downloaded == [tmp_path / f"Show - 01.{group.lower()}.ja.srt"]
 
 
 def test_ffsubsync_args_are_ignored_without_sync(tmp_path):

@@ -1,6 +1,7 @@
 """Format preferences rank subtitle candidates without excluding fallbacks."""
 
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from typer.testing import CliRunner
@@ -66,8 +67,10 @@ def test_default_prefers_srt_over_newer_ass(download, tmp_path, flags):
     ass = candidate("[Group] Show - 01.ass", "2026-02-01T00:00:00Z")
     srt = candidate("[Group] Show - 01.SRT")
 
-    result, client = download([ass, srt], *flags)
+    with patch("jimaku_cli.download.parse_release") as parse_release:
+        result, client = download([ass, srt], *flags)
 
+    parse_release.assert_not_called()
     assert result.exit_code == 0, result.stderr
     assert result.stdout == ""
     expected = tmp_path / "[Group] Show - 01.srt"
@@ -146,7 +149,7 @@ def test_equal_format_rank_uses_recency_then_filename(patterns):
     files = [old_ass, old_srt, new_srt_b, new_vtt, new_srt_a]
     original = files.copy()
 
-    assert filter_release(files, patterns) == [
+    assert filter_release(files, patterns, movie=False) == [
         new_srt_a, new_srt_b, old_srt, new_vtt, old_ass,
     ]
     assert files == original

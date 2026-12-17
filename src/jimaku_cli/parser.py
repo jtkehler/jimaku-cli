@@ -1,15 +1,17 @@
-"""Episodes and releases parsed from filenames.
+"""Episodes, titles and releases parsed from filenames.
 
-Remote files are matched to a video's episode the way jimaku's `?episode=` filter matches
-them, from one listing request: a file answers for the range in its name and for the range
-its entry's relation rules move that range to. A video's own number is never renumbered.
+Remote files are matched to a video's episode from one listing request: a file answers
+for the range in its NFKC-normalized name and for the range its entry's relation rules
+move that range to. A video's own number is never renumbered.
 """
 
 import json
 import logging
 import os
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +27,18 @@ logger = logging.getLogger(__name__)
 
 APP_NAME = "jimaku-cli"
 RELATIONS_FILE = "anime-relations.json"
+
+GUESSIT_OPTIONS = {
+    "no_user_config": True,
+    "name_only": True,  # NFKC can introduce a slash (／ → /) inside a basename.
+    "episode_prefer_number": True,
+    "date_year_first": True,
+    "excludes": ["country"],
+    "advanced_config": {
+        "other": {"other": {"Subtitle Flag": ["sdh", "cc", "forced"]}},
+        "episodes": {"episode_words": ["エピソード"]},
+    },
+}
 
 
 @dataclass(frozen=True)
@@ -93,77 +107,80 @@ class Listing:
         ]
 
 
+def normalize(filename: str) -> str:
+    """NFKC-normalize a filename before parsing so fullwidth forms parse like ASCII."""
+    return unicodedata.normalize("NFKC", filename)
+
+
+@cache
+def _anitopy(normalized: str) -> Mapping[str, str | list[str]]:
+    return anitopy.parse(normalized) or {}
+
+
+@cache
+def _guessit(normalized: str, movie: bool) -> Mapping[str, object]:
+    # Non-movie entries can contain numberless OVAs. Let GuessIt infer their type.
+    options = GUESSIT_OPTIONS | {"type": "movie"} if movie else GUESSIT_OPTIONS
+    # A plain dict lets GuessIt's underlying match objects be released.
+    return dict(guessit.guessit(normalized, options))
+
+
+def parse_titles(filename: str) -> list[str]:
+    """Distinct search queries in priority order, fresh for each search."""
+    name = normalize(filename)
+    titles = (_guessit(name, False).get("title"), _anitopy(name).get("anime_title"))
+    return list(dict.fromkeys(t for t in titles if isinstance(t, str) and t.strip()))
+
+
 def parse_episode(filename: str) -> int | None:
-    """Parse a single numeric episode with anitopy, falling back to guessit.
+    """Prefer a single decimal episode from Anitopy, then an integer from GuessIt."""
+    name = normalize(filename)
+    episode = _anitopy(name).get("episode_number")
+    if isinstance(episode, str) and episode.isdecimal():
+        return int(episode)
 
-    anitopy extracts episode number in some cases where guessit won't,
-    it also runs faster and is the same library that Jimaku uses.
+    guessed = _guessit(name, False).get("episode")
+    return guessed if isinstance(guessed, int) else None
+
+
+def video_episode(filename: str, *, movie: bool) -> int | None:
+    """Return the video's episode number or None for movies and numberless videos.
+
+    Movie entries skip filename parsing. Otherwise, raise ValueError if the
+    filename identifies an episode but yields no episode number.
     """
-    parsed = anitopy.parse(filename)
-    if parsed is not None:
-        episode = parsed.get("episode_number")
-        if isinstance(episode, str) and episode.isdecimal():
-            return int(episode)
-
-    episode = guessit.guessit(filename).get("episode")
-    if isinstance(episode, int):
-        return episode
-    return None
-
-
-def is_episode_type(filename: str) -> bool:
-    """Whether guessit reads a filename as an episode, numbered or not.
-
-    Pass the bare filename: guessit also reads directories, so a parent such as
-    `Season 1` would make a movie or special look like an episode.
-    """
-    return guessit.guessit(filename).get("type") == "episode"
-
-
-def video_episode(listing: Listing, filename: str) -> int | None:
-    """A video's episode number; None for movie listings and numberless videos.
-
-    A movie listing has no episodes, so `filename` is not parsed. Otherwise, an
-    episode filename whose number cannot be parsed raises ValueError. Pass the
-    bare filename: guessit also reads directories.
-    """
-    if listing.movie:
+    if movie:
         return None
     episode = parse_episode(filename)
-    if episode is None and is_episode_type(filename):
+    if (
+        episode is None
+        and _guessit(normalize(filename), movie).get("type") == "episode"
+    ):
         raise ValueError(filename)
     return episode
 
 
 def parse_episode_range(filename: str) -> tuple[int, int] | None:
-    """The first and last episode a remote filename names, as jimaku's filter reads it."""
-    episode = (anitopy.parse(filename) or {}).get("episode_number")
-    if episode is None:
-        guessed = guessit.guessit(filename).get("episode")
-        return (guessed, guessed) if isinstance(guessed, int) else None
-    numbers = [episode] if isinstance(episode, str) else list(episode)
-    if not numbers or not numbers[0].isdecimal():
+    """The first and last episode a remote filename names, after NFKC normalization."""
+    numbers = _anitopy(normalize(filename)).get("episode_number")
+    if isinstance(numbers, list):
+        if not numbers or not numbers[0].isdecimal():
+            return None
+        first = int(numbers[0])
+        last = int(numbers[1]) if len(numbers) > 1 and numbers[1].isdecimal() else first
+        return first, last
+    # A fractional subtitle must not serve the ordinary episode.
+    if numbers is not None and not numbers.isdecimal():
         return None
-    first = int(numbers[0])
-    last = int(numbers[1]) if len(numbers) > 1 and numbers[1].isdecimal() else first
-    return first, last
+    episode = parse_episode(filename)
+    return (episode, episode) if episode is not None else None
 
 
-def parse_release(filename: str) -> str | None:
-    """The release group, falling back to the streaming service.
-
-    guessit files a name like "Netflix" under either key depending on the rest of
-    the filename, so the first key that resolves to a name wins.
-    """
-    # TODO: A disposition flag can win the release_group key. guessit reads
-    # `Show.S01E01.1080p.AMZN.WEB-DL.ja[sdh].srt` as release_group "sdh", burying
-    # streaming_service "Amazon Prime" -- so `--release Amazon` matches nothing, and
-    # --rename writes `stem.sdh.ja.srt`, the mislabeled-track collision. Skipping
-    # `sdh`/`cc`/`hi`/`forced` here needs the label slugged too, or "Amazon Prime"
-    # puts a space in the filename.
-    guessit_out = guessit.guessit(filename)
-    for key in ["release_group", "streaming_service"]:
-        release = guessit_out.get(key)
+def parse_release(filename: str, *, movie: bool) -> str | None:
+    """The release group, falling back to the streaming service."""
+    result = _guessit(normalize(filename), movie)
+    for key in ("release_group", "streaming_service"):
+        release = result.get(key)
         if isinstance(release, str):
             return release
     return None

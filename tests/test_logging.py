@@ -416,6 +416,19 @@ def test_a_missing_row_says_whether_the_release_list_is_why(
     ]
 
 
+@pytest.mark.parametrize("movie", [False, True])
+def test_saved_sdh_selection_reports_an_unmatched_release(tmp_path: Path, movie: bool) -> None:
+    (tmp_path / "Show - 01.mkv").touch()
+    client = StubClient([named("Show.S01E01.1080p.AMZN.WEB-DL.ja[sdh].srt")])
+    client.entry_flags = EntryFlags(movie=movie)
+
+    result = run(tmp_path, client, release="sdh")
+
+    assert result.exit_code == 0, result.stderr
+    assert "no subtitles match --release" in result.stderr
+    assert not client.downloaded
+
+
 # What must never be printed.
 
 
@@ -623,6 +636,24 @@ def test_an_unreadable_episode_number_fails_outside_a_movie_entry(tmp_path: Path
         "1 failed",
     ]
     assert result.exit_code == 1
+
+
+def test_fullwidth_episode_names_match_and_preserve_raw_filenames(tmp_path: Path) -> None:
+    _ = (tmp_path / "水曜日の情事 ＃01.mkv").write_bytes(b"")
+    client = StubClient([named("水曜日の情事 ＃01.srt"), named("水曜日の情事 ＃02.srt")])
+
+    result = run(tmp_path, client)
+
+    assert result.stderr.splitlines() == [
+        header(tmp_path),
+        row("downloaded", 1, "水曜日の情事 ＃01.srt"),
+        "",
+        "1 downloaded",
+    ]
+    assert (tmp_path / "水曜日の情事 ＃01.srt").exists()
+    assert not (tmp_path / "水曜日の情事 ＃02.srt").exists()
+    assert not (tmp_path / "水曜日の情事 #01.srt").exists()
+    assert result.exit_code == 0
 
 
 def test_the_header_names_the_resolved_directory(library, monkeypatch):

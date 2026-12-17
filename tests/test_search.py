@@ -83,7 +83,7 @@ class SearchClient:
         return self.entries
 
     def get_entry(self, entry_id: int) -> Entry:
-        return Entry(entry_id, "Show", "2026-01-01T00:00:00Z")
+        return next(entry for entry in self.entries if entry.id == entry_id)
 
     def get_files(self, entry_id: int) -> list[FileEntry]:
         self.listed.append(entry_id)
@@ -273,13 +273,13 @@ def test_search_accumulates_releases_in_episode_order(tmp_path):
     assert not list(tmp_path.glob("*.srt"))
 
 
-@pytest.mark.parametrize("flag, anime, query", [
-    ("--anime", True, "Wedding Impossible 2024"),
-    ("--no-anime", False, "Wedding Impossible"),
-    ("--drama", False, "Wedding Impossible"),
+@pytest.mark.parametrize("flag, anime", [
+    ("--anime", True),
+    ("--no-anime", False),
+    ("--drama", False),
 ])
-def test_search_uses_genre_specific_primary_title(
-    tmp_path: Path, flag: str, anime: bool, query: str
+def test_search_uses_the_same_primary_title_for_each_genre_filter(
+    tmp_path: Path, flag: str, anime: bool
 ) -> None:
     (tmp_path / "Wedding.Impossible.2024.S01E07.1080p.WEB-DL.mkv").touch()
     client = SearchClient([subtitle("[Group] Wedding Impossible - 07.srt")])
@@ -290,7 +290,7 @@ def test_search_uses_genre_specific_primary_title(
     )
 
     assert result.exit_code == 0, result.stderr
-    assert client.searched == [(query, anime)]
+    assert client.searched == [("Wedding Impossible", anime)]
     assert "Search title:" not in result.stderr
     assert result.stdout.startswith("jimaku download ")
     assert result.stdout.count("\n") == 1
@@ -299,11 +299,11 @@ def test_search_uses_genre_specific_primary_title(
 @pytest.mark.parametrize("filename, anime, episode, queries", [
     (
         "[Animax fix] Initial D Fifth Stage - ACT.04 因縁のリベンジバトル.ja.mkv",
-        True, 4, ["Initial D Fifth Stage - ACT", "Initial D Fifth Stage"],
+        True, 4, ["Initial D Fifth Stage", "Initial D Fifth Stage - ACT"],
     ),
     (
-        "作りたい女と食べたい女（０６） - [1440-1920x1080@KFMVFR.hevc10_crf 20][字].mkv",
-        False, 6, ["作りたい女と食べたい女（０６）", "作りたい女と食べたい女"],
+        "Wedding.Impossible.2024.S01E07.1080p.WEB-DL.mkv",
+        False, 7, ["Wedding Impossible", "Wedding Impossible 2024"],
     ),
 ])
 def test_search_retries_other_parser_after_empty_result(
@@ -330,6 +330,38 @@ def test_search_retries_other_parser_after_empty_result(
     assert result.stdout.count("\n") == 1
 
 
+@pytest.mark.parametrize(
+    "filename, episode, query",
+    [
+        (
+            "作りたい女と食べたい女（０６） - [1440-1920x1080@KFMVFR.hevc10_crf 20][字].mkv",
+            6,
+            "作りたい女と食べたい女",
+        ),
+        ("水曜日の情事 ＃01.mkv", 1, "水曜日の情事"),
+        (
+            "ダウンタウンのガキの使いやあらへんで.絶対に笑ってはいけない／罰ゲーム.シリーズ"
+            + ".S20E01.2020年.絶対に笑ってはいけない大貧民GoToラスベガス24時.Part.1.WEB-DL.Hulu.ja.mkv",
+            1,
+            "ダウンタウンのガキの使いやあらへんで 絶対に笑ってはいけない",
+        ),
+    ],
+)
+def test_search_normalizes_fullwidth_and_slash_titles_on_first_query(
+    tmp_path: Path, filename: str, episode: int, query: str
+) -> None:
+    (tmp_path / filename).touch()
+    client = SearchClient([subtitle(f"[Group] Show - {episode:02}.srt")])
+
+    result = CliRunner().invoke(
+        app, [str(tmp_path), "--no-anime"], obj=state(client), input="1\n1\n",
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert client.searched == [(query, False)]
+
+
 @pytest.mark.parametrize("anime", [True, False])
 def test_search_prompts_for_a_title_after_both_parsers_fail(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, anime: bool
@@ -349,9 +381,7 @@ def test_search_prompts_for_a_title_after_both_parsers_fail(
     )
 
     assert result.exit_code == 0, result.stderr
-    queries = ["Wedding Impossible 2024", "Wedding Impossible"]
-    if not anime:
-        queries.reverse()
+    queries = ["Wedding Impossible", "Wedding Impossible 2024"]
     assert client.searched == [
         (query, anime) for query in [*queries, "Still wrong", "Correct title"]
     ]
@@ -375,7 +405,7 @@ def test_search_api_errors_stop_instead_of_trying_another_query(
 ) -> None:
     (tmp_path / "Wedding.Impossible.2024.S01E07.1080p.WEB-DL.mkv").touch()
     client = SearchClient([])
-    queries = ["Wedding Impossible 2024", "Wedding Impossible", "Manual title"]
+    queries = ["Wedding Impossible", "Wedding Impossible 2024", "Manual title"]
 
     def search_entries(query: str, *, anime: bool) -> list[Entry]:
         client.searched.append((query, anime))
@@ -440,39 +470,31 @@ def test_cancelling_manual_title_search_emits_nothing(
     assert result.exit_code == 1
     assert "Search title:" in result.stderr
     assert client.searched == [
-        ("Wedding Impossible 2024", True), ("Wedding Impossible", True),
+        ("Wedding Impossible", True), ("Wedding Impossible 2024", True),
         ("Manual title", True),
     ]
     assert client.listed == []
     assert result.stdout == ""
 
 
-def test_search_uses_guessit_when_anitopy_has_no_title(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    (tmp_path / "[Local] Show - 01.mkv").touch()
+def test_search_uses_the_alternate_when_the_primary_title_is_missing(tmp_path: Path) -> None:
+    (tmp_path / "[HYSUB][Hidan no Aria][01][JP].mkv").touch()
     client = SearchClient([subtitle("[Group] Show - 01.srt")])
-    # Exercise a missing Anitopy title while leaving GuessIt and the CLI real.
-    monkeypatch.setattr("jimaku_cli.search.anitopy.parse", lambda name: {"episode_number": "01"})
 
     result = CliRunner().invoke(
         app, [str(tmp_path)], obj=state(client), input="1\n1\n", catch_exceptions=False
     )
 
     assert result.exit_code == 0, result.stderr
-    assert client.searched == [("Show", True)]
-    assert "Searching for Show" in result.stderr
+    assert client.searched == [("Hidan no Aria", True)]
+    assert "Searching for Hidan no Aria" in result.stderr
     assert result.stdout.startswith("jimaku download ")
     assert result.stdout.count("\n") == 1
 
 
-@pytest.mark.parametrize("title", [None, "", "   ", ["Show"]])
-def test_search_rejects_unusable_titles_before_api_calls(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, title: object
-) -> None:
+def test_search_rejects_unusable_titles_before_api_calls(tmp_path: Path) -> None:
     (tmp_path / "S01E01.mkv").touch()
     client = SearchClient([])
-    monkeypatch.setattr("jimaku_cli.search.anitopy.parse", lambda name: {"anime_title": title})
 
     result = CliRunner().invoke(app, [str(tmp_path)], obj=state(client))
 
@@ -482,15 +504,9 @@ def test_search_rejects_unusable_titles_before_api_calls(
     assert client.searched == client.listed == []
 
 
-@pytest.mark.parametrize("title", [None, "", "   ", ["Show"]])
-def test_search_recovers_with_manual_title_when_parsing_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, title: object
-) -> None:
+def test_search_recovers_with_manual_title_when_parsing_fails(tmp_path: Path) -> None:
     (tmp_path / "S01E01.mkv").touch()
     client = SearchClient([subtitle("[Group] Show - 01.srt")])
-    monkeypatch.setattr(
-        "jimaku_cli.search.anitopy.parse", lambda name: {"anime_title": title}
-    )
 
     result = CliRunner().invoke(
         app, [str(tmp_path)], obj=state(client), input="Show\n1\n1\n",
@@ -542,14 +558,20 @@ def test_unknown_release_becomes_an_episode_independent_regex(tmp_path):
     assert result.exit_code == 0, result.stderr
     [pattern] = releases(shlex.split(result.stdout))
     assert pattern.startswith("re:")
-    assert match(pattern, first.name)
-    assert match(pattern, second.name)
-    assert not match(pattern, "Show - 02 (Netflix 1920x1080 x264 AAC).srt")
-    assert not match(pattern, "Show - 02 (CR 1280x720 x264 AAC).srt")
+    assert match(pattern, first.name, movie=False)
+    assert match(pattern, second.name, movie=False)
+    assert not match(pattern, "Show - 02 (Netflix 1920x1080 x264 AAC).srt", movie=False)
+    assert not match(pattern, "Show - 02 (CR 1280x720 x264 AAC).srt", movie=False)
     assert result.stderr.count("Subtitle release:") == 1
 
 
 @pytest.mark.parametrize("filename, later_episode, changed_metadata", [
+    ("ごちそうさん ＃001.srt", "ごちそうさん ＃002.ass", "ごちそうさん #001.srt"),
+    ("作品／…第０１話.srt", "作品／…第１２話.ass", "作品／...第０１話.srt"),
+    ("Show．Ｓ０１Ｅ０１.srt", "Show．Ｓ０１Ｅ０２.ass", "Show．Ｓ０２Ｅ０１.srt"),
+    ("Show - EP01.srt", "Show - EP02.ass", "Show - E01.srt"),
+    ("Show.S01.エピソード1.srt", "Show.S01.エピソード2.ass", "Show.S02.エピソード1.srt"),
+    ("[re:Group] Show - 01.srt", "[re:Group] Show - 02.ass", "[Group] Show - 01.srt"),
     (
         "Show - 264 (CR 1920x1080 x264 AAC).srt",
         "Show - 265 (CR 1920x1080 x264 AAC).ass",
@@ -566,18 +588,23 @@ def test_unknown_release_becomes_an_episode_independent_regex(tmp_path):
         "Show.S02E01 (CR 1920x1080 x264 AAC).srt",
     ),
     (
+        "Show.S01E01v2 (CR 1920x1080 x264 AAC).srt",
+        "Show.S01E02v2 (CR 1920x1080 x264 AAC).ass",
+        "Show.S02E01v2 (CR 1920x1080 x264 AAC).srt",
+    ),
+    (
         "Show - 01 (CR 1920x1080 x264 AAC).srt",
         "Show - 123 (CR 1920x1080 x264 AAC).srt",
         "Other Show - 01 (CR 1920x1080 x264 AAC).srt",
     ),
 ])
 def test_release_pattern_generalizes_only_the_episode(filename, later_episode, changed_metadata):
-    pattern = release_pattern(filename)
+    pattern = release_pattern(filename, movie=False)
 
     assert pattern.startswith("re:")
-    assert match(pattern, filename)
-    assert match(pattern, later_episode)
-    assert not match(pattern, changed_metadata)
+    assert match(pattern, filename, movie=False)
+    assert match(pattern, later_episode, movie=False)
+    assert not match(pattern, changed_metadata, movie=False)
 
 
 @pytest.mark.parametrize("filename", [
@@ -585,24 +612,43 @@ def test_release_pattern_generalizes_only_the_episode(filename, later_episode, c
     "Show - 01 - 01 (CR 1920x1080 x264 AAC).srt",
     "Show 01 - 01v2 (CR 1920x1080 x264 AAC).srt",
     "Show - 264v2 (CR 1920x1080 h.264 AAC).ass",
-    # GuessIt does not confirm an episode span for this versioned SxxExx spelling.
-    "Show.S01E01v2 (CR 1920x1080 x264 AAC).srt",
+    "Show - ①.srt",
+    "７人の秘書 ＃07.srt",
+    "Akumaizer 3 001.srt",
+    "Akumaizer 3\u3000001.srt",
+    "Show 01,02.srt",
+    "Show 01，02.srt",
+    "Show #02-2022-02-04.srt",
+    "Show - 01-02.srt",
+    "Show - 03.5.srt",
 ])
 def test_release_pattern_keeps_exact_stem_when_episode_span_is_uncertain(filename):
-    pattern = release_pattern(filename)
+    pattern = release_pattern(filename, movie=False)
 
     assert pattern == "re:^" + re.escape(Path(filename).stem) + r"\.[^.]+$"
-    assert match(pattern, filename)
+    assert match(pattern, filename, movie=False)
 
 
-def test_versioned_release_pattern_preserves_revision_and_metadata() -> None:
-    filename = "Show - 01v2 (CR 1920x1080 x264 AAC).srt"
-    pattern = release_pattern(filename)
+@pytest.mark.parametrize("prefix", ["Show - ", "Show.S01E"])
+def test_versioned_release_pattern_preserves_revision_and_metadata(prefix: str) -> None:
+    filename = prefix + "01v2 (CR 1920x1080 x264 AAC).srt"
+    pattern = release_pattern(filename, movie=False)
 
-    assert match(pattern, filename)
-    assert match(pattern, filename.replace("01v2", "02v2").replace(".srt", ".ass"))
-    assert not match(pattern, filename.replace("v2", "v3"))
-    assert not match(pattern, filename.replace("x264", "x265"))
+    assert match(pattern, filename, movie=False)
+    assert match(pattern, prefix + "02v2 (CR 1920x1080 x264 AAC).ass", movie=False)
+    assert not match(pattern, filename.replace("v2", "v3"), movie=False)
+    assert not match(pattern, filename.replace("x264", "x265"), movie=False)
+
+
+def test_unnamed_numbered_movie_keeps_its_number(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unexpected(filename: str) -> None:
+        pytest.fail(f"Read a movie episode from {filename}")
+
+    monkeypatch.setattr("jimaku_cli.search.parse_episode_range", unexpected)
+    pattern = release_pattern("Show - 01.srt", movie=True)
+
+    assert match(pattern, "Show - 01.ass", movie=True)
+    assert not match(pattern, "Show - 02.srt", movie=True)
 
 
 @pytest.mark.parametrize("enabled", [True, False])
@@ -765,7 +811,7 @@ def test_movie_search_defaults_to_current_directory(tmp_path, monkeypatch):
     assert client.listed == [42]
     assert shlex.split(result.stdout)[2] == str(tmp_path.resolve())
     [pattern] = releases(shlex.split(result.stdout))
-    assert match(pattern, "A Silent Voice.srt")
+    assert match(pattern, "A Silent Voice.srt", movie=False)
 
 
 def test_numberless_videos_follow_numbered_episodes(tmp_path):
@@ -1119,17 +1165,19 @@ def test_emitted_command_preserves_ansi_directory(tmp_path):
     assert "\x1b" not in result.stderr
 
 
+@pytest.mark.parametrize("stem, release", [
+    ("[Group] Show - 01", "Group"),
+    ("Show.S01E01.1080p.AMZN.WEB-DL.ja[sdh]", "Amazon Prime"),
+    ("Show.S01E01.1080p.WEBRip.Amazon.ja[sdh]", "Amazon"),
+])
 def test_emitted_command_runs_through_the_real_download_command(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stem: str, release: str
 ) -> None:
     directory = tmp_path / "Jack's 日本語 $(not-a-command)"
     directory.mkdir()
     video = directory / "Show - 01.mkv"
     video.touch()
-    client = SearchClient([
-        subtitle("[Group] Show - 01.ass"),
-        subtitle("[Group] Show - 01.srt"),
-    ])
+    client = SearchClient([subtitle(stem + ".ass"), subtitle(stem + ".srt")])
     monkeypatch.setenv("JIMAKU_API_KEY", "fixture-key")
     monkeypatch.setenv("JIMAKU_SEARCH_RENAME", "true")
     monkeypatch.setenv("JIMAKU_SEARCH_PREFER_FORMAT", "ass")
@@ -1142,6 +1190,7 @@ def test_emitted_command_runs_through_the_real_download_command(
     )
     assert search.exit_code == 0, search.stderr
     assert shlex.split(search.stdout)[:3] == ["jimaku", "download", str(directory.resolve())]
+    assert releases(shlex.split(search.stdout)) == [release]
     assert list(directory.iterdir()) == [video]
 
     replay_directory = tmp_path / "replay"
@@ -1156,11 +1205,42 @@ def test_emitted_command_runs_through_the_real_download_command(
 
     assert download.exit_code == 0, download.stderr
     assert download.stdout == ""
-    saved = directory / "Show - 01.group.ja.ass"
+    saved = directory / f"Show - 01.{release.lower()}.ja.ass"
     assert saved.read_bytes() == b"subtitle"
     assert set(directory.iterdir()) == {video, saved}
     assert list(replay_directory.iterdir()) == []
     assert client.listed == [42, 42]
+
+
+@pytest.mark.parametrize("movie, expected", [(False, "Alpha"), (True, "Beta")])
+def test_current_entry_controls_release_selection_filtering_and_renaming(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, movie: bool, expected: str
+) -> None:
+    for episode in (1, 2):
+        (tmp_path / f"Show - {episode:02}.mkv").touch()
+    client = SearchClient([
+        subtitle("[Alpha] Show - 01 (1080p Beta).srt"),
+        subtitle("[Alpha] Show - 02 (1080p Beta).srt"),
+    ])
+    client.entries = [
+        Entry(42, "Series", "2026-01-01T00:00:00Z"),
+        Entry(99, "Movie", "2026-01-01T00:00:00Z", EntryFlags(movie=True)),
+    ]
+
+    def save_subtitle(_url: str, dest: Path) -> None:
+        _ = dest.write_bytes(b"subtitle")
+
+    monkeypatch.setattr(client, "download_file", save_subtitle)
+    result = CliRunner().invoke(
+        app, [str(tmp_path), "--download", "--rename"], obj=state(client),
+        input="1\nesc\n2\n1\n" if movie else "2\nesc\n1\n1\n", catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert releases(shlex.split(result.stdout)) == [expected]
+    assert client.listed == ([42, 99, 99] if movie else [99, 42, 42])
+    for episode in (1, 2):
+        assert (tmp_path / f"Show - {episode:02}.{expected.lower()}.ja.srt").is_file()
 
 
 def test_unparsed_release_command_replay_preserves_codec(tmp_path, monkeypatch):
@@ -1197,6 +1277,54 @@ def test_unparsed_release_command_replay_preserves_codec(tmp_path, monkeypatch):
     assert not (tmp_path / wrong_codec.name).exists()
     assert (tmp_path / second.name).read_bytes() == b"subtitle"
     assert client.listed == [42, 42]
+
+
+@pytest.mark.parametrize("prefix", ["[Group] ", ""])
+def test_fullwidth_search_and_download_replay_preserves_raw_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prefix: str
+) -> None:
+    for episode in (1, 2):
+        (tmp_path / f"水曜日の情事 ＃{episode:02}.mkv").touch()
+    first = subtitle(prefix + "水曜日の情事 ＃01.srt")
+    second = subtitle(prefix + "水曜日の情事 ＃02.srt")
+    client = SearchClient([first, second])
+
+    def make_client(**_kwargs: object) -> SearchClient:
+        return client
+
+    monkeypatch.setenv("JIMAKU_API_KEY", "fixture-key")
+    monkeypatch.setattr(cli, "JimakuClient", make_client)
+    runner = CliRunner()
+
+    search = runner.invoke(
+        cli.app,
+        ["search", str(tmp_path), "--no-anime"],
+        input="1\n1\n",
+        catch_exceptions=False,
+    )
+
+    assert search.exit_code == 0, search.stderr
+    assert client.searched == [("水曜日の情事", False)]
+    assert search.stderr.count("Subtitle release:") == 1
+    [pattern] = releases(shlex.split(search.stdout))
+    if prefix:
+        assert pattern == "Group"
+    else:
+        assert pattern.startswith("re:")
+
+    def save_subtitle(_url: str, dest: Path) -> None:
+        _ = dest.write_bytes(b"subtitle")
+
+    monkeypatch.setattr(client, "download_file", save_subtitle)
+    replay = runner.invoke(
+        cli.app, shlex.split(search.stdout)[1:], catch_exceptions=False
+    )
+
+    assert replay.exit_code == 0, replay.stderr
+    assert (tmp_path / first.name).read_bytes() == b"subtitle"
+    assert (tmp_path / second.name).read_bytes() == b"subtitle"
+    assert not (tmp_path / first.name.replace("＃", "#")).exists()
+    assert not (tmp_path / second.name.replace("＃", "#")).exists()
 
 
 def test_versioned_release_command_replay_preserves_dotted_codec(tmp_path, monkeypatch):

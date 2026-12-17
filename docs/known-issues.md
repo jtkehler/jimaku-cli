@@ -32,7 +32,7 @@ parse, rather than replacing both with a large regex.
 
 ## 2. Malformed episode identifiers silently take the movie path
 
-Location: `parser.py`, `parse_episode` and `is_episode_type`.
+Location: `parser.py`, `parse_episode` and `video_episode`.
 
 `Show.S01E-broken.1080p.WEB-DL.mkv` has no parsed episode, while GuessIt returns
 `type="movie"`. The video receives the entry's whole listing and can install episode
@@ -128,9 +128,10 @@ would still hand every video of those two the whole listing.
 
 ### Research direction, not decided
 
-- Normalize names before parsing, on both the video and the remote side. `Listing` would
-  then no longer read a remote name exactly as jimaku's `?episode=` filter does.
-- Then let the listing decide in place of GuessIt's `type`: an unreadable video receives
+- The CLI now NFKC-normalizes all parser inputs. `Listing` reads fullwidth names
+  such as `＃01`. Adding `エピソード` to GuessIt's episode words recovered all ten
+  Gokukufudou ranges. Release label changes are covered in issue 4.
+- **Still open:** let the listing decide in place of GuessIt's `type`: an unreadable video receives
   the whole listing only when no remote file of the entry reads an episode, and fails
   otherwise. This also fails `魔法使いの嫁.S01OVA01` in a series entry, which takes the
   whole listing today: the fault that issue 2 opens with.
@@ -171,9 +172,15 @@ Overlapping release patterns can also add the same remote file repeatedly.
   preserves server order rather than explicitly sorting by recency.
 - Deduplicate repeated remote matches and competing output paths **before I/O**;
   highest-ranked wins even with overwrite. Keep distinct formats distinct.
-- Separate release identity from its filename label. Ignore disposition groups
-  such as `sdh`, `hi`, and `cc` before trying `streaming_service`; `[sdh]` currently
-  hides Amazon's provider and can mislabel renamed output.
+- GuessIt now treats `sdh`, `cc` and `forced` as subtitle flags. Of 6,735 local
+  filenames, 316 changed labels with this setting. Most gained `Amazon` or
+  `NanakoRaws`. One `SDH +1s` became the questionable `1s`. Saved `--release sdh`
+  commands can miss, and `--rename` can download again to a new path. `Amazon` and
+  `Amazon Prime` remain distinct release names.
+- Six more labels changed incorrectly. NFKC made GuessIt read `のれん` twice and
+  `映画` once from Japanese parentheticals. The movie hint changed `Conan06` to
+  `Chap` on three Doraemon files. The CLI uses the same parser options for choosing,
+  matching and naming a release.
 - Keep labels safe and language last. A dot-free `rel-` prefix is one option.
 - An unknown-provider candidate uses a deterministic digest of the remote stem,
   excluding only parser-recognized `vN` revision spans. This distinguished CR from
@@ -347,14 +354,64 @@ Nothing catches it, so the run ends with a traceback:
 
 - `download` and `search` catch only `ValueError` around `video_episode`. One such video
   ends the batch, against "one bad file must not abort the batch".
-- `search` sorts the directory with `parse_episode` and reads the first video's title
-  with `anitopy.parse`, outside any handler.
+- `search` sorts the directory with `parse_episode` and reads the first video's titles
+  with `parse_titles`, outside any handler.
 - `parse_episode_range` raises on the same names with a subtitle extension.
   `Listing.fetch` reads every remote file of an entry not flagged as a movie, and
   `download` catches only transfer errors around it. One such remote file would therefore
   fail every run against its entry. This follows from the code; it was not run end to end.
 
-No workaround is in place.
+The Kitsunekko comparison also found a separate Anitopy 2.1.1 failure in
+`is_token_isolated` on 25 of 206,005 filenames, including `Rozen_Maiden_(2013)_004.srt`.
+It reads the category of a missing next token. Both failures remain open in the CLI.
+
+## 10. `release_pattern` keeps exact stems for most unparseable-release episodes
+
+**Resolved on 2026-12-15.** `search.release_pattern` now uses the selected file's own
+`parse_episode_range` and finds the corresponding digits in the original stem. It
+keeps movies, ranges and ambiguous numbers literal. This removes the requirement
+that two parsers agree on the exact character positions.
+
+Of 2,000 unnamed series files with a parsed episode, 1,930 yielded a wildcard and
+1,537 matched a different parsed episode in the same entry, up from 270. All 6,735
+patterns matched their source files. A title number can still fool the episode
+parser. For example, it reads `Akumaizer 3 001` as episode 3, so the adjacent-number
+check leaves this stem exact.
+
+### Original finding
+
+Measured on the corpus (6,735 subtitle files across 346 entries) on 2026-12-07.
+
+When `parse_release` returns `None`, `release_pattern` synthesizes a `re:` pattern from the
+raw stem and generalizes its episode digits to `\d+` only when Anitopy finds a single
+decimal `episode_number`, that token appears once in the stem under
+`(?<!\w)(?:S\d+E)?({episode})(?:v\d+)?(?!\w)`, and GuessIt's `advanced=True` episode span
+matches that exact slice. Otherwise it emits an exact-stem regex, which makes `search`
+re-prompt on every episode and forces an emitted download command to miss future episodes.
+
+Of 2,175 corpus subtitles with `parse_release == None`, 558 generalize, 166 have no
+`parse_episode`, and **1,451** stay exact-stem even though `parse_episode` reads an integer:
+
+| Files | Entries | Reason | Examples |
+|---:|---:|---|---|
+| 628 | 13 | Three-digit `001`–`099`: GuessIt splits the leading `0` as season `0` and reports the last two digits, disagreeing with Anitopy's 3-digit span | `Ultraman Retsuden 001.srt`, `Battle Fever J 001.srt` |
+| 446 | 32 | Fullwidth punctuation/digits: `release_pattern` does not NFKC-normalize (normalizing alone generalizes 297 across 31 entries; the remaining 149 are `ごちそうさん ＃001.srt`, which then hit the 3-digit split) | `水曜日の情事 ＃01.srt`, `HERO１st ＃01.srt`, `ごちそうさん ＃001.srt` |
+| 146 | 13 | Anitopy returns `None`; only GuessIt parses the episode (and already has its exact span) | `突然ですが、明日結婚します＃01.srt`, `マリッジトキシン 第01話 毒使いの婚活.TVer.ja.ass`, `スティッチ!#27-2022-02-18-JPTVclub.srt` |
+| 108 | 4 | Anitopy finds an episode; GuessIt finds none | `2025-0316-1030_東映チャンネル_科学戦隊ダイナマン #2.ass`, `【連続テレビ小説】あんぱん 第１週（１）…` |
+| 73 | 5 | Other Anitopy/GuessIt span disagreements (`(51)` includes parens in GuessIt; Anitopy and GuessIt pick different numbers) | `Akumaizer 3 001.srt`, `…(51)_JPTVclub.srt`, `Bloody Heart_S01E10_Episode 10.ja.srt` |
+| 47 | 5 | `E01` / `EP01` prefix rejected by `(?:S\d+E)?` | `Assassination Classroom - E01[JPN, ENG].ass`, `Tokusatsu GaGaGa - EP01.srt` |
+| 3 | 2 | Episode digits also appear in the air date (`multiple_candidates`) | `必殺仕事人Ⅴ 激闘編 #02 ◆藤田まこと-2022-02-04-JPTVclub.srt` |
+
+### Constraints on the fix
+
+- **Do not replace span matching with blind `re.sub` over `parse_episode`.** Even with
+  lookarounds (`(?<!\d)0*{ep}(?!\d)` → `\d+`), the episode number matches multiple places
+  in 41 of the 2,175 corpus files across 22 entries: `S01E01` (season = episode),
+  `MPEG2-TS` (codec), `HERO１st ＃01` / `７人の秘書 ＃07` / `HIGH CARD Season2 - 02` (title
+  numbers), and air dates (`2022-02-04`), plus `x264` and `1920x1080` in `tests/test_search.py`.
+- **Locate digits directly in the raw stem.** Normalized offsets can shift when `…`
+  becomes `...`, and taking the stem after normalizing `／` can truncate the prefix.
+  Only raw decimal digits can become `\d+`, so `①` stays literal and matches itself.
 
 ## Verification context
 

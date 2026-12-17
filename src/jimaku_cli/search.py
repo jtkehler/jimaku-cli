@@ -9,8 +9,6 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Annotated, Literal
 
-import anitopy
-import guessit
 import typer
 from iterfzf import BUNDLED_EXECUTABLE
 
@@ -27,10 +25,23 @@ from .download import (
     filter_release,
 )
 from .output import describe, inline, log_error
-from .parser import Listing, parse_episode, parse_release, video_episode
+from .parser import (
+    Listing,
+    parse_episode,
+    parse_episode_range,
+    parse_release,
+    parse_titles,
+    video_episode,
+)
 from .state import Quiet, State, Verbose
 
 app = typer.Typer()
+
+# Capture only the episode digits, keeping season prefixes and revisions literal.
+EPISODE_DIGITS = re.compile(
+    r"(?<![a-zａ-ｚ\d])(?:[sｓ]\d+[eｅ]|[eｅ][pｐ]?)?(\d+)(?:[vｖ]\d+)?(?![a-zａ-ｚ\d])",
+    re.IGNORECASE,
+)
 
 
 @app.command()
@@ -132,18 +143,11 @@ def search(
         log_error(f"no video files in {directory}")
         raise typer.Exit(1)
     # Numbered episodes first; numberless movies/specials last, ordered by name.
-    videos.sort(key=lambda path: ((ep := parse_episode(path.name)) is None, ep or 0, path.name))
+    videos.sort(
+        key=lambda path: ((ep := parse_episode(path.name)) is None, ep or 0, path.name)
+    )
     first = videos[0]
-    titles: list[object] = [
-        (anitopy.parse(first.name) or {}).get("anime_title"),
-        guessit.guessit(first.name).get("title"),
-    ]
-    if not anime:
-        titles.reverse()
-    queries: list[str] = []
-    for title in titles:
-        if isinstance(title, str) and title.strip() and title not in queries:
-            queries.append(title)
+    queries = parse_titles(first.name)
     if not queries:
         log_error(f"could not determine a title from {first.name}")
     entries = find_entries(client, queries, anime=anime)
@@ -200,7 +204,9 @@ def search(
         )
 
 
-def find_entries(client: JimakuClient, queries: list[str], *, anime: bool) -> list[Entry]:
+def find_entries(
+    client: JimakuClient, queries: list[str], *, anime: bool
+) -> list[Entry]:
     """Search queries in order (consuming them), then manual titles, until one finds entries."""
     while True:
         if queries:
@@ -235,15 +241,17 @@ def choose_releases(
     failed = False
     for video in videos:
         try:
-            episode = video_episode(listing, video.name)
+            episode = video_episode(video.name, movie=listing.movie)
         except ValueError:
             log_error(f"{video.name}: could not determine an episode number")
             failed = True
             continue
         files = listing.for_episode(episode)
-        if releases and filter_release(files, releases, prefer_format):
+        if releases and filter_release(
+            files, releases, prefer_format, movie=listing.movie
+        ):
             continue
-        candidates = filter_release(files, [], prefer_format)
+        candidates = filter_release(files, [], prefer_format, movie=listing.movie)
         if not candidates:
             log_error(f"{video.name}: no subtitles available")
             continue
@@ -252,7 +260,10 @@ def choose_releases(
         if releases:
             keys["ctrl-x"] = "Ctrl-X: finish with earlier releases"
         key, selected = choose(
-            "Subtitle release", [file.name for file in candidates], multi=True, keys=keys
+            "Subtitle release",
+            [file.name for file in candidates],
+            multi=True,
+            keys=keys,
         )
         if key == "esc":
             return None
@@ -260,7 +271,7 @@ def choose_releases(
             # Later episodes need no prompt; download reports any still missing.
             break
         for index in selected:
-            pattern = release_pattern(candidates[index].name)
+            pattern = release_pattern(candidates[index].name, movie=listing.movie)
             if pattern not in releases:
                 releases.append(pattern)
     if failed:
@@ -271,34 +282,39 @@ def choose_releases(
     return releases
 
 
-def release_pattern(filename: str) -> str:
+def release_pattern(filename: str, *, movie: bool) -> str:
     """Keep a parsed release, or match the stem with its episode generalized."""
-    release = parse_release(filename)
+    release = parse_release(filename, movie=movie)
     if release and not release.startswith("re:"):
         return release
     stem = Path(filename).stem
     pattern = re.escape(stem)
-    episode = (anitopy.parse(filename) or {}).get("episode_number")
-    if isinstance(episode, str) and episode.isdecimal():
-        # Version suffixes stay literal; only the episode digits are candidates.
-        candidates = list(
-            re.finditer(
-                rf"(?<!\w)(?:S\d+E)?({episode})(?:v\d+)?(?!\w)",
-                stem,
-                re.IGNORECASE,
-            )
-        )
-        if len(candidates) == 1:
-            start, end = candidates[0].span(1)
-            episode_matches = guessit.guessit(filename, {"advanced": True}).get(
-                "episode", []
-            )
-            if not isinstance(episode_matches, list):
-                episode_matches = [episode_matches]
-            if any(item.span == (start, end) for item in episode_matches):
-                pattern = re.escape(stem[:start]) + r"\d+" + re.escape(stem[end:])
+    # Use the remote file's own number, before relation rules renumber it.
+    episodes = None if movie else parse_episode_range(filename)
+    if episodes is not None and episodes[0] == episodes[1]:
+        span = _episode_span(stem, episodes[0])
+        if span is not None:
+            start, end = span
+            pattern = re.escape(stem[:start]) + r"\d+" + re.escape(stem[end:])
     # The shared matcher already filters extensions; format remains a preference.
     return "re:^" + pattern + r"\.[^.]+$"
+
+
+def _episode_span(stem: str, episode: int) -> tuple[int, int] | None:
+    """Locate an unambiguous decimal run in the original, unnormalized stem."""
+    spans = [match.span(1) for match in EPISODE_DIGITS.finditer(stem)]
+    candidates = [(a, b) for a, b in spans if int(stem[a:b]) == episode]
+    if len(candidates) != 1:
+        return None
+    start, end = candidates[0]
+    # Adjacent numbers can be part of the title ("Akumaizer 3 001") or a list.
+    for left, right in spans:
+        if left == start:
+            continue
+        gap = stem[right:start] if left < start else stem[end:left]
+        if not gap.strip(" ,\u3000，"):
+            return None
+    return start, end
 
 
 def choose(

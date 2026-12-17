@@ -134,19 +134,21 @@ def download(
     downloaded: set[Path] = set()
     for video in videos:
         try:
-            episode = video_episode(listing, video.name)
+            episode = video_episode(video.name, movie=listing.movie)
         except ValueError:
             report.row("failed", video.name, "could not determine an episode number")
             continue
         subject = f"E{episode:02d}" if episode is not None else video.name
         candidates = listing.for_episode(episode)
-        filtered = filter_release(candidates, release, prefer_format)
+        filtered = filter_release(
+            candidates, release, prefer_format, movie=listing.movie
+        )
         to_download = filtered if download_all else filtered[:1]
 
         if not to_download:
             # Supported subtitles that no pattern matched mean the release list
             # needs another look; none at all is normal for an airing series.
-            unmatched = release and filter_release(candidates, [])
+            unmatched = release and filter_release(candidates, [], movie=listing.movie)
             report.row(
                 "missing",
                 subject,
@@ -155,10 +157,10 @@ def download(
             continue
 
         for file in to_download:
-            remote_release = parse_release(file.name)
-            output_filename = (
-                output_name(video, file.name, remote_release) if rename else file.name
-            )
+            output_filename = file.name
+            if rename:
+                provider = parse_release(file.name, movie=listing.movie)
+                output_filename = output_name(video, file.name, provider)
             output_path = directory / output_filename
             # Normalize before both skip detection and processing; ffsubsync
             # derives its input format from the case-sensitive extension.
@@ -214,22 +216,25 @@ def alignment_detail(result: postprocess.AlignmentResult) -> str:
     return ", ".join(parts)
 
 
-def match(pattern: str, filename: str) -> bool:
-    """Returns whether or not single release pattern matches filename.
+def match(pattern: str, filename: str, *, movie: bool) -> bool:
+    """Return whether a subtitle matches one `--release` pattern.
 
-    Pattern starting with `re:` parses as regex, otherwise matches guessit release group or streaming service (case insensitive).
+    If the pattern starts with `re:`, search the original filename with the
+    remaining regex. A plain name must match the parsed release group exactly,
+    or the streaming service if no group was found. Both checks ignore case.
     """
     if pattern.startswith("re:"):
         return re.search(pattern[3:], filename, re.IGNORECASE) is not None
-    else:
-        release = parse_release(filename)
-        return release is not None and pattern.lower() == release.lower()
+    release = parse_release(filename, movie=movie)
+    return release is not None and pattern.lower() == release.lower()
 
 
 def filter_release(
     file_candidates: list[FileEntry],
     release_patterns: list[str],
     prefer_format: str = DEFAULT_PREFER_FORMAT,
+    *,
+    movie: bool,
 ) -> list[FileEntry]:
     """Filter subtitles by release group, then sort by preferred format, recency, then name."""
     valid_subtitles = [
@@ -246,8 +251,9 @@ def filter_release(
         return valid_subtitles
     filtered: list[FileEntry] = []
     for pattern in release_patterns:
-        matched = [file for file in valid_subtitles if match(pattern, file.name)]
-        filtered.extend(matched)
+        filtered.extend(
+            file for file in valid_subtitles if match(pattern, file.name, movie=movie)
+        )
     return filtered
 
 
@@ -259,6 +265,7 @@ def output_name(video: Path, remote_name: str, provider: str | None) -> str:
     """
     parts = [video.stem]
     if provider:
-        parts.append(provider.lower())
+        # NFKC can turn a fullwidth slash in the release into a path separator.
+        parts.append(provider.lower().replace("/", "／").replace("\\", "＼"))
     parts.append(LANG)
     return ".".join(parts) + Path(remote_name).suffix.lower()

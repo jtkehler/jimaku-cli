@@ -104,13 +104,13 @@ filter has no matches), cancellation, an empty selection, or a nonzero fzf exit 
 Executable launch errors go through `log_error`. No failed selection emits a command or starts
 a download.
 
-**Title search is genre-first, then one alternate, then user input.** Use Anitopy's title first
-for anime and GuessIt's first for `--no-anime` / `--drama`. If that title is unusable or the search returns no
-entries, try the other parser's distinct, usable title. When automatic titles run out, ask for a
-`Search title:` and repeat manual searches until there are results or the user cancels. Manual
-queries retain the same anime/live-action filter. Never choose an entry automatically: the first
-nonempty result list goes to single-choice fzf entry selection. Ctrl-R skips any remaining automatic
-title and prompts for a manual query immediately; it can be used again on subsequent results.
+**Title search tries GuessIt first for every genre.** `parse_titles` returns a fresh list of
+distinct, nonblank titles. Try Anitopy's title if GuessIt has no usable title or the first
+query returns no entries. When automatic titles run out, prompt for a `Search title:` and
+repeat manual searches until there are results or the user cancels. `--anime`, `--no-anime`
+and `--drama` set the API filter for every query. The first nonempty result list goes to
+single-choice fzf entry selection. Ctrl-R skips any remaining automatic title and prompts
+for a manual query immediately. It can be used again on subsequent results.
 
 An empty search is recoverable, so the query loop continues after reporting it. The loop exits
 normally only after an entry is selected. API/network errors instead exit nonzero immediately;
@@ -196,12 +196,13 @@ separately in cron's execution environment and keep them private.
 
 ## Behavioral rules
 
-**Every video is considered; the episode number orders and filters, it doesn't gate.** The
-directory's videos are sorted by episode number and all of them stay in the list, including files
-that have none. A file with no episode number receives the entry's whole listing, which is what
-makes a movie directory work. A file that clearly is an episode but whose number can't be read is
-the error case: report it and continue. Non-integer episodes (`03.5`, `SP01`, OVA, NCOP) aren't
-parsed as episode numbers, so they take the numberless path too.
+**Every video is considered.** Search sorts videos by episode number and keeps numberless
+files last. `parse_episode` prefers a single decimal Anitopy token and falls back to an
+integer from GuessIt. A list of episodes has no single number. Without a number,
+`video_episode` raises `ValueError` with the original filename if GuessIt identifies an
+episode. Report it and continue. Other numberless videos receive the whole listing.
+Fractional episodes and numbered specials can still be read as ordinary episodes
+(see [known issues 1 and 2](docs/known-issues.md)).
 
 **The entry's type decides whether anything is read for an episode.** An entry flagged as a movie
 has no episodes, so neither its videos nor its remote files are read for one: every video receives
@@ -220,9 +221,27 @@ Numberless files need a defined position in that sort rather than an incidental 
 **Episodes are matched client-side, from one listing.** jimaku's `/api` is rate limited (25
 requests per 60 s), so a run requests each entry's listing once (download also fetches the entry)
 and never uses the server's `?episode=` filter. `parser.Listing` reads each remote filename's
-episode range the way that filter does: Anitopy's episode, with GuessIt only when Anitopy finds
-none. Files without an episode reach only numberless videos, and movie entries skip matching. The
-reading is still a best-effort guess from remote filenames.
+episode range with Anitopy, falling back to GuessIt only when Anitopy finds none, after Unicode
+NFKC normalization — so it reads fullwidth names such as `＃01` that jimaku's raw `?episode=`
+filter does not. Files without an episode reach only numberless videos, and movie entries skip
+matching. The reading is still a best-effort guess from remote filenames.
+
+**Pass original basenames to the parsing functions in `parser.py`.** Both libraries receive
+NFKC-normalized text for episodes, titles, type and release. Cache the library results for the
+CLI process and treat them as read-only. Anitopy's key is the normalized name. GuessIt's key
+also includes the movie flag. Keep display, file operations, errors and regex matching on the
+original names. GuessIt's `name_only=True` keeps slashes introduced by NFKC inside a basename.
+
+Use the same GuessIt options throughout. Ignore user configuration, prefer absolute episode
+numbers and year-first dates, exclude country detection, recognize `エピソード` and treat
+`sdh`, `cc` and `forced` as subtitle flags. Use `type="movie"` for movie listings.
+Before entry selection and for other listings, let GuessIt infer the type so a numberless
+OVA can still use the whole listing.
+
+Pass `listing.movie` through release selection, filtering and renaming. `parse_release` uses
+the group first, then the streaming service. Keep exact identities such as `Amazon` and
+`Amazon Prime` distinct. Regex-only and unfiltered downloads skip release lookup unless
+`--rename` needs the provider.
 
 Absolute and per-season numbering meet through jimaku's anime-relations rules, applied as the
 server applies them: to each file's range, never to the video's number. A local `- 01` matches a
@@ -253,10 +272,12 @@ pattern from the filename instead. Either way the recorded pattern must be one t
 match against the file it came from — otherwise the wizard re-prompts on every episode and the
 emitted command downloads something other than what was chosen.
 
-The fallback escapes the stem and generalizes episode digits only when there is one unambiguous
-candidate and Anitopy's token agrees with GuessIt's advanced episode span. Season, codec,
-resolution, and version suffixes stay literal. Uncertain stems remain exact; do not broaden them
-just because the same number appears elsewhere in the filename.
+The fallback also covers labels starting with the reserved `re:` prefix. For a series, use the
+selected remote file's own `parse_episode_range` before renumbering. Only a single episode
+with one unambiguous, equal-valued decimal run in the original stem can become `\d+`.
+Adjacent numbers separated only by spaces or commas, including fullwidth forms, are
+ambiguous. Preserve season, codec, resolution and revision text. Movies, ranges and uncertain
+stems stay exact. Allow a different subtitle extension in every case.
 
 **Every request identifies the tool.** jimaku asks API clients for a descriptive `User-Agent`
 and logs it beside each request's IP. `JimakuClient` sets
@@ -281,9 +302,13 @@ Release labels must never be two-letter abbreviations that collide with a langua
 disposition flag — `cr` is a valid language code, and `hi`, `cc`, and `sdh` are hearing-impaired
 flags. A colliding label produces a silently mislabeled track.
 
+Use fullwidth slashes in the sidecar label so a normalized provider such as `My/Group`
+stays within one filename. Keep the normalized provider for release matching.
+
 **Skip-existing is by output path.** An episode is done if the file that would be written is
-already there. Changing `--release` should not silently re-download a directory; `--overwrite` is
-the way to force it. `v2` re-releases are invisible to this check — accepted for now.
+already there. `--overwrite` forces a new download. A changed release label can give
+`--rename` a new path and trigger a download even when an older sidecar exists.
+`v2` re-releases are invisible to this check — accepted for now.
 
 **Downloads are atomic.** A run killed partway through must not leave a truncated subtitle behind,
 since a truncated file counts as an existing subtitle and would be skipped forever after. A
@@ -418,7 +443,7 @@ log lines are escaped with `inline()`, because filenames and API labels are untr
 
 ## Current state
 
-`search` implements the wizard above, including genre-first title retries, manual search input,
+`search` implements the wizard above, including alternate title queries, manual search input,
 release selection with Esc back to entries and Ctrl-X finish, and opt-in download execution.
 
 `--sync` runs ffsubsync over the subtitle that just downloaded, replacing it in place. The

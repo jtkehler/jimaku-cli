@@ -1,4 +1,4 @@
-"""Client-side episode matching through cached anime relations."""
+"""Filename parsing and client-side episode matching through anime relations."""
 
 import json
 from pathlib import Path
@@ -9,7 +9,14 @@ import typer
 
 from jimaku_cli import parser
 from jimaku_cli.api import Entry, EntryFlags, FileEntry, JimakuClient, JimakuError
-from jimaku_cli.parser import Listing, parse_episode_range, video_episode
+from jimaku_cli.parser import (
+    Listing,
+    parse_episode,
+    parse_episode_range,
+    parse_release,
+    parse_titles,
+    video_episode,
+)
 
 from .helpers import logging_session
 
@@ -18,6 +25,14 @@ RULE = {
     "source": {"type": "inclusive", "begin": 13, "end": 24},
     "destination": {"type": "inclusive", "begin": 1, "end": 12},
 }
+
+
+@pytest.fixture
+def fresh_parsers(request: pytest.FixtureRequest) -> None:
+    """Isolate mocked library results from the other tests."""
+    for parse in (parser._anitopy, parser._guessit):
+        parse.cache_clear()
+        request.addfinalizer(parse.cache_clear)
 
 
 @pytest.fixture(autouse=True)
@@ -172,19 +187,97 @@ def test_a_movie_entry_reads_no_remote_file_for_an_episode(
 
 
 def test_video_episode_classifies_numbered_numberless_and_unreadable() -> None:
-    series = Listing([], [], movie=False)
-
-    assert video_episode(series, "Show - 13.mkv") == 13
-    assert video_episode(series, "A Silent Voice.mkv") is None
+    assert video_episode("Show - 13.mkv", movie=False) == 13
+    assert video_episode("水曜日の情事 ＃01.mkv", movie=False) == 1
+    assert video_episode("A Silent Voice.mkv", movie=False) is None
+    assert video_episode("Show - OVA.mkv", movie=False) is None
     with pytest.raises(ValueError):
-        _ = video_episode(series, "Show.S01.mkv")
+        _ = video_episode("Show.S01.mkv", movie=False)
+    with pytest.raises(ValueError) as exc_info:
+        _ = video_episode("Show．Ｓ０１．mkv", movie=False)
+    assert exc_info.value.args == ("Show．Ｓ０１．mkv",)
 
 
 def test_video_episode_reads_no_filename_for_a_movie_listing() -> None:
-    movie = Listing([], [], movie=True)
+    assert video_episode("Pocket Monsters Movie 07.mkv", movie=True) is None
+    assert video_episode("Show.S01.mkv", movie=True) is None
 
-    assert video_episode(movie, "Pocket Monsters Movie 07.mkv") is None
-    assert video_episode(movie, "Show.S01.mkv") is None
+
+@pytest.mark.usefixtures("fresh_parsers")
+def test_parsers_share_normalized_results_across_fields_and_entry_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    parsed: list[str] = []
+    guessed: list[tuple[str, dict[str, object]]] = []
+
+    def anitopy(name: str) -> dict[str, str]:
+        parsed.append(name)
+        return {"episode_number": "01", "anime_title": "Alternate"}
+
+    def guessit(name: str, options: dict[str, object]) -> dict[str, object]:
+        guessed.append((name, options.copy()))
+        group = "Movie" if options.get("type") == "movie" else "Series"
+        return {"episode": 20, "title": "Primary", "release_group": group}
+
+    monkeypatch.setattr("jimaku_cli.parser.anitopy.parse", anitopy)
+    monkeypatch.setattr("jimaku_cli.parser.guessit.guessit", guessit)
+    raw = "Ｓｈｏｗ／… ＃０１.srt"
+    normalized = "Show/... #01.srt"
+    assert parse_episode(raw) == 1
+    assert parse_episode_range(normalized) == (1, 1)
+    assert guessed == []
+    queries = parse_titles(raw)
+    assert queries == ["Primary", "Alternate"]
+    queries.clear()
+    assert parse_titles(normalized) == ["Primary", "Alternate"]
+    assert parse_release(normalized, movie=False) == "Series"
+    assert parse_release(raw, movie=True) == "Movie"
+    assert parse_release(raw, movie=False) == "Series"
+    assert parse_episode(raw) == 1
+    assert parsed == [normalized]
+    assert "type" not in parser.GUESSIT_OPTIONS
+    assert guessed == [
+        (normalized, parser.GUESSIT_OPTIONS),
+        (normalized, parser.GUESSIT_OPTIONS | {"type": "movie"}),
+    ]
+
+
+@pytest.mark.usefixtures("fresh_parsers")
+@pytest.mark.parametrize("unusable", [None, "", "   ", ["Show"]])
+def test_titles_ignore_unusable_values(
+    monkeypatch: pytest.MonkeyPatch, unusable: object
+) -> None:
+    def anitopy(_name: str) -> dict[str, object]:
+        return {"anime_title": unusable}
+
+    monkeypatch.setattr("jimaku_cli.parser.anitopy.parse", anitopy)
+    assert parse_titles("Show - 01.mkv") == ["Show"]
+    assert parse_titles("S01E01.mkv") == []
+
+
+def test_titles_keep_one_copy_of_a_shared_title() -> None:
+    assert parse_titles("Show US - 02.mkv") == ["Show US"]
+
+
+def test_hi_in_a_title_preserves_the_title_and_release() -> None:
+    stem = "[CoalGuys] Ano Hi Mita Hana no Namae - 01"
+    assert parse_titles(f"{stem}.mkv") == ["Ano Hi Mita Hana no Namae"]
+    assert parse_release(f"{stem}.ass", movie=False) == "CoalGuys"
+
+
+@pytest.mark.parametrize(
+    "filename, expected",
+    [
+        ("水曜日の情事 ＃01.mkv", 1),
+        ("水曜日の情事\u3000＃０１.mkv", 1),
+        ("Show．Ｓ０１Ｅ０１.mkv", 1),
+        ("極工夫道.S01.エピソード10.mkv", 10),
+        ("Show - 01-02.mkv", None),
+        ("Show - 01／02.mkv", None),
+    ],
+)
+def test_single_episodes(filename: str, expected: int | None) -> None:
+    assert parse_episode(filename) == expected
 
 
 @pytest.mark.parametrize(
@@ -193,12 +286,49 @@ def test_video_episode_reads_no_filename_for_a_movie_listing() -> None:
         ("[Group] Show - 01v2 [1080p].srt", (1, 1)),
         ("Show - 01-02.srt", (1, 2)),
         ("ショー 第03話.srt", (3, 3)),
+        ("水曜日の情事 ＃01.srt", (1, 1)),
+        ("水曜日の情事\u3000＃０１.srt", (1, 1)),
+        ("Show\u3000＃０１－０２.srt", (1, 2)),
+        ("Show．Ｓ０１Ｅ０１.srt", (1, 1)),
+        ("極工夫道.S01.エピソード10.srt", (10, 10)),
+        ("Show-213.srt", (213, 213)),
+        ("Show - 00.srt", (0, 0)),
+        ("Show - 01／02.srt", None),
         ("Show - 03.5.srt", None),
         ("Show - OVA.srt", None),
     ],
 )
 def test_remote_episode_ranges(filename: str, expected: tuple[int, int] | None) -> None:
     assert parse_episode_range(filename) == expected
+
+
+def test_listing_matches_fullwidth_remote_names_and_preserves_raw_names() -> None:
+    files = ["水曜日の情事 ＃01.srt", "水曜日の情事 ＃02.srt"]
+    listing = Listing.fetch(RelationsClient(files), entry(anilist_id=None))
+
+    assert names(listing.for_episode(1)) == ["水曜日の情事 ＃01.srt"]
+    assert names(listing.for_episode(2)) == ["水曜日の情事 ＃02.srt"]
+
+
+@pytest.mark.parametrize(
+    "filename, expected",
+    [
+        ("[Ｇｒｏｕｐ] Show.S01E01.AMZN.WEB-DL.ja[sdh].srt", "Group"),
+        ("Show.S01E01.WEBRip.Amazon.ja[sdh].srt", "Amazon"),
+        ("Show - 01.SDH.srt", None),
+        ("[WOWOWrip] Fate／stay night [Heaven's Feel] I.presage flower.ja.srt", "WOWOWrip"),
+    ],
+)
+def test_parse_release_normalizes_and_prefers_the_group(
+    filename: str, expected: str | None
+) -> None:
+    assert parse_release(filename, movie=False) == expected
+
+
+@pytest.mark.parametrize("flag", ["sdh", "cc", "hi", "forced"])
+def test_subtitle_flags_do_not_hide_the_service(flag: str) -> None:
+    name = f"Show.S01E01.1080p.AMZN.WEB-DL.ja[{flag}].srt"
+    assert parse_release(name, movie=False) == "Amazon Prime"
 
 
 def test_relations_are_cached_and_revalidated_by_hash(cache: Path) -> None:
