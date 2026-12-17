@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from jimaku_cli import postprocess
 from jimaku_cli.api import Entry, FileEntry, JimakuError
 from jimaku_cli.download import app
 
@@ -103,6 +104,26 @@ def test_ffsubsync_args_are_ignored_without_sync(tmp_path):
     assert result.exit_code == 0, result.stderr
     assert client.downloaded == [tmp_path / "[Group] Show - 01.srt"]
     assert "synced" not in result.stderr
+
+
+def test_sync_with_an_ffmpeg_path_does_not_need_ffmpeg_on_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "Show - 01.mkv").touch()
+    client = DownloadClient("[Group] Show - 01.srt")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(
+        postprocess,
+        "sync_subtitle",
+        lambda *args, **kwargs: postprocess.AlignmentResult(None, None),
+    )
+
+    result = invoke(
+        tmp_path, client, "--sync", "--ffsubsync-args", "--ffmpeg-path /opt/ffmpeg"
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert "synced" in result.stderr
 
 
 def remote_file(name: str, modified: str = "2026-01-01T00:00:00Z") -> FileEntry:

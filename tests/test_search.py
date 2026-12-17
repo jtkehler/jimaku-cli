@@ -1447,6 +1447,22 @@ def test_search_propagates_download_failure(
     assert list(tmp_path.iterdir()) == [video]
 
 
+def test_print_only_search_with_sync_does_not_need_ffmpeg(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "Show - 01.mkv").touch()
+    client = SearchClient([subtitle("[Group] Show - 01.srt")])
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    result = CliRunner().invoke(
+        app, [str(tmp_path), "--sync"],
+        obj=state(client), input="1\n1\n", catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert "--sync" in shlex.split(result.stdout)
+
+
 @pytest.mark.parametrize("argument_source", ["cli", "env", "override"])
 def test_search_command_and_direct_download_forward_the_same_ffsubsync_args(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argument_source: str

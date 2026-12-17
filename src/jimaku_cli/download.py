@@ -1,5 +1,6 @@
 import logging
 import re
+import shutil
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -111,6 +112,11 @@ def download(
     videos = [path for path in siblings if path.suffix.lower() in VIDEO_EXTS]
     if not videos:
         log_error(f"no video files in {directory}")
+        raise typer.Exit(1)
+
+    # Before any download: the next run would skip a subtitle saved without its sync.
+    if sync and shutil.which("ffmpeg") is None and "--ffmpeg-path" not in ffsubsync_args:
+        log_error("--sync needs ffmpeg on PATH")
         raise typer.Exit(1)
 
     try:

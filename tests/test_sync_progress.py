@@ -100,6 +100,7 @@ def child_main(behaviour: str, arguments: list[str]) -> None:
 
     with pytest.MonkeyPatch.context() as patcher:
         patcher.setattr(cli, "JimakuClient", FixtureAPI)
+        patcher.setattr("shutil.which", lambda _: "ffmpeg")
         patcher.setattr(
             postprocess, "_load_ffsubsync", lambda: (SimpleNamespace(run=align), Parser)
         )

@@ -470,6 +470,9 @@ reference track nor tightens a limit.
 
 `--ffsubsync-args` has no handling
 around it: an option ffsubsync's parser rejects prints usage and ends the batch with exit 2.
+`download --sync` exits 1 before fetching the entry when `ffmpeg` is not on `PATH`, unless the
+string contains `--ffmpeg-path`; the path given there is not checked. Print-only search needs no
+ffmpeg.
 There is no `--dry-run`, no manual episode-number offset (absolute-vs-per-season numbering comes only from
 anime-relations), no format conversion, and no structured output. Authentication and search
 preferences are environment-only.

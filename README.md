@@ -149,6 +149,8 @@ as jimaku's API documentation asks of clients.
 
 `--sync` runs ffsubsync on each subtitle after it downloads. ffsubsync syncs against an
 embedded text subtitle track when the video has one, and against the audio otherwise.
+It needs `ffmpeg` on `PATH`; without it, the run stops before downloading anything. To use
+an FFmpeg elsewhere, pass `--ffsubsync-args '--ffmpeg-path /path/to/bin'`.
 
 Jimaku passes ffsubsync the video, the subtitle, the output and one option,
 `--skip-sync-on-low-quality`. That is ffsubsync's own check for unattended runs, and

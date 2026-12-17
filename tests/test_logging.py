@@ -189,6 +189,8 @@ def alignment_backend(monkeypatch):
     """Replace ffsubsync with a backend that logs and draws its own progress bar."""
 
     def install(*, succeeds=True, log="raw alignment detail"):
+        monkeypatch.setattr("shutil.which", lambda _: "ffmpeg")
+
         class Parser:
             def parse_args(self, arguments):
                 return Path(arguments[arguments.index("-o") + 1])
@@ -852,10 +854,26 @@ def test_one_bad_file_does_not_abort_the_batch(library):
 
 
 @pytest.mark.parametrize("flags", VERBOSITIES)
+def test_sync_without_ffmpeg_stops_before_any_request(library, monkeypatch, flags):
+    """A subtitle saved without its sync would be skipped by every later run."""
+    directory = library(1)
+    monkeypatch.setenv("PATH", str(directory))
+    client = StubClient([remote(1)])
+
+    with patch.object(client, "get_entry") as get_entry:
+        result = run(directory, client, *flags, sync=True)
+
+    assert result.exit_code == 1
+    assert result.stderr == "error: --sync needs ffmpeg on PATH\n"
+    get_entry.assert_not_called()
+
+
+@pytest.mark.parametrize("flags", VERBOSITIES)
 def test_an_align_failure_names_its_class_and_keeps_its_message_for_verbose(
     library, monkeypatch, flags
 ):
     """Unlike a transfer's, the stack is ffsubsync's and holds local paths only."""
+    monkeypatch.setattr("shutil.which", lambda _: "ffmpeg")
     monkeypatch.setattr(
         postprocess, "sync_subtitle", _raising(RuntimeError("ffmpeg missing"))
     )
