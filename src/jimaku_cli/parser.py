@@ -114,7 +114,12 @@ def normalize(filename: str) -> str:
 
 @cache
 def _anitopy(normalized: str) -> Mapping[str, str | list[str]]:
-    return anitopy.parse(normalized) or {}
+    try:
+        return anitopy.parse(normalized) or {}
+    except AttributeError:
+        # Anitopy 2.1.1 reads the category of a missing next token: after a final
+        # episode or volume keyword, and after a final number that follows a bracket.
+        return {}
 
 
 @cache

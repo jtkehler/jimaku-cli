@@ -304,6 +304,34 @@ def test_remote_episode_ranges(filename: str, expected: tuple[int, int] | None) 
     assert parse_episode_range(filename) == expected
 
 
+@pytest.mark.parametrize(
+    "stem, episode, titles",
+    [
+        ("Show Ep", None, ["Show Ep"]),
+        ("Show - Episode", None, ["Show"]),
+        ("Show Vol", None, ["Show Vol"]),
+        ("[Group] Show Ep", None, ["Show Ep"]),
+        ("Rozen_Maiden_(2013)_004", 4, ["Rozen Maiden"]),
+    ],
+)
+def test_guessit_alone_reads_a_name_anitopy_raises_on(
+    stem: str, episode: int | None, titles: list[str]
+) -> None:
+    span = None if episode is None else (episode, episode)
+
+    assert video_episode(f"{stem}.mkv", movie=False) == episode
+    assert parse_episode_range(f"{stem}.srt") == span
+    assert parse_titles(f"{stem}.mkv") == titles
+
+
+def test_a_remote_name_anitopy_raises_on_does_not_fail_the_listing() -> None:
+    files = ["Show - 01.srt", "Show Ep.srt"]
+    listing = Listing.fetch(RelationsClient(files), entry(anilist_id=None))
+
+    assert names(listing.for_episode(1)) == ["Show - 01.srt"]
+    assert names(listing.for_episode(None)) == files
+
+
 def test_listing_matches_fullwidth_remote_names_and_preserves_raw_names() -> None:
     files = ["水曜日の情事 ＃01.srt", "水曜日の情事 ＃02.srt"]
     listing = Listing.fetch(RelationsClient(files), entry(anilist_id=None))

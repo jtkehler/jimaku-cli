@@ -213,43 +213,6 @@ file labels only. Applying both at once is never right.
 Unresolved policy: what to assume when neither the directory nor the release gives
 evidence. Falling back to the current rule keeps today's behavior.
 
-## 9. Anitopy raises on a name that ends in an episode or volume keyword
-
-Location: `parser.py`, `parse_episode` and `parse_episode_range`; `search.py`, the
-directory sort and the title lookup.
-
-Found on 2026-12-07 with made-up names, not in real data: none of the corpus's 6,735
-subtitle names raises.
-
-Anitopy 2.1.1 raises `AttributeError` when the last token before the extension is a
-keyword that expects a number after it:
-
-```text
-Show Ep.mkv
-Show - Episode.mkv
-Show Vol.mkv
-[Group] Show Ep.mkv
-```
-
-The cause is in the dependency. `parser_number.check_extent_keyword` reads
-`next_token.category` before it tests whether a next token exists. `Show Ep 01.mkv` and
-`Show Episode 1.mkv` parse normally.
-
-Nothing catches it, so the run ends with a traceback:
-
-- `download` and `search` catch only `ValueError` around `video_episode`. One such video
-  ends the batch, against "one bad file must not abort the batch".
-- `search` sorts the directory with `parse_episode` and reads the first video's titles
-  with `parse_titles`, outside any handler.
-- `parse_episode_range` raises on the same names with a subtitle extension.
-  `Listing.fetch` reads every remote file of an entry not flagged as a movie, and
-  `download` catches only transfer errors around it. One such remote file would therefore
-  fail every run against its entry. This follows from the code; it was not run end to end.
-
-The Kitsunekko comparison also found a separate Anitopy 2.1.1 failure in
-`is_token_isolated` on 25 of 206,005 filenames, including `Rozen_Maiden_(2013)_004.srt`.
-It reads the category of a missing next token. Both failures remain open in the CLI.
-
 ## Sources
 
 [1] https://github.com/Diaoul/subliminal/blob/main/src/subliminal/video.py (read on 2026-12-07)

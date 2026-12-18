@@ -678,6 +678,21 @@ def test_a_movie_entry_reads_no_episode_number_from_a_video(tmp_path: Path) -> N
     assert result.exit_code == 0
 
 
+def test_a_name_anitopy_raises_on_does_not_abort_the_batch(tmp_path: Path) -> None:
+    for name in ("Show Ep.mkv", video_name(1)):
+        _ = (tmp_path / name).write_bytes(b"")
+
+    result = run(tmp_path, StubClient())
+
+    assert result.stderr.splitlines()[1:] == [
+        row("missing", "Show Ep.mkv", "no subtitles"),
+        row("missing", 1, "no subtitles"),
+        "",
+        "2 missing",
+    ]
+    assert result.exit_code == 0
+
+
 def test_an_unreadable_episode_number_fails_outside_a_movie_entry(
     tmp_path: Path,
 ) -> None:

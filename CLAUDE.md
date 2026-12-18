@@ -232,6 +232,11 @@ CLI process and treat them as read-only. Anitopy's key is the normalized name. G
 also includes the movie flag. Keep display, file operations, errors and regex matching on the
 original names. GuessIt's `name_only=True` keeps slashes introduced by NFKC inside a basename.
 
+Anitopy 2.1.1 raises `AttributeError` on a name that ends in an episode or volume keyword
+(`Show Ep.mkv`) and on some that end in a number after a bracket
+(`Rozen_Maiden_(2013)_004.srt`). `_anitopy` returns no result for such a name, so GuessIt
+alone reads it. No Anitopy release fixes either fault.
+
 Use the same GuessIt options throughout. Ignore user configuration, prefer absolute episode
 numbers and year-first dates, exclude country detection, recognize `エピソード` and treat
 `sdh`, `cc` and `forced` as subtitle flags. Use `type="movie"` for movie listings.
