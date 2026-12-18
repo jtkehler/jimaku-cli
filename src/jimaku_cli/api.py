@@ -14,7 +14,7 @@ import secrets
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import requests
 
@@ -43,7 +43,7 @@ class EntryFlags:
     adult: bool = False
 
     @classmethod
-    def from_json(cls, data: Mapping[str, Any]) -> EntryFlags:
+    def from_json(cls, data: Mapping[str, Any]) -> Self:
         return cls(
             anime=bool(data.get("anime", False)),
             unverified=bool(data.get("unverified", False)),
@@ -75,7 +75,7 @@ class Entry:
     japanese_name: str | None = None
 
     @classmethod
-    def from_json(cls, data: Mapping[str, Any]) -> Entry:
+    def from_json(cls, data: Mapping[str, Any]) -> Self:
         return cls(
             id=data["id"],
             name=data["name"],
@@ -104,7 +104,7 @@ class FileEntry:
     last_modified: str  # RFC3339, UTC.
 
     @classmethod
-    def from_json(cls, data: Mapping[str, Any]) -> FileEntry:
+    def from_json(cls, data: Mapping[str, Any]) -> Self:
         return cls(
             url=data["url"],
             name=data["name"],

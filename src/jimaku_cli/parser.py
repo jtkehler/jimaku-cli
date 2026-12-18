@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import anitopy
 import guessit
@@ -54,7 +54,7 @@ class EpisodeRange:
     single: bool = False
 
     @classmethod
-    def from_json(cls, data: Mapping[str, Any]) -> EpisodeRange:
+    def from_json(cls, data: Mapping[str, Any]) -> Self:
         match data["type"]:
             case "inclusive":
                 return cls(data["begin"], data["end"])
@@ -82,7 +82,7 @@ class Listing:
     movie: bool
 
     @classmethod
-    def fetch(cls, client: JimakuClient, entry: Entry) -> Listing:
+    def fetch(cls, client: JimakuClient, entry: Entry) -> Self:
         """One listing request, plus anime relations when the entry can be renumbered.
 
         A movie entry has no episodes, so its files are never read for one.

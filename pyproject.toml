@@ -6,7 +6,9 @@ readme = "README.md"
 authors = [
     { name = "Jack Kehler", email = "jtkehler@gmail.com" }
 ]
-requires-python = ">=3.14"
+# Capped at 3.14 while two ffsubsync dependencies, webrtcvad-wheels and faust-cchardet,
+# publish no 3.15 wheels: on 3.15 an install has to compile them.
+requires-python = ">=3.12,<3.15"
 dependencies = [
     "anitopy>=2.1.1",
     "ffsubsync>=0.5.1",
