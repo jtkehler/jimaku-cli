@@ -10,8 +10,6 @@ wheels/
 .venv
 
 # Agent files
-#CLAUDE.md
-AGENTS.md
 .claude/
 
 # Test artifacts

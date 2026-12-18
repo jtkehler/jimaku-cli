@@ -6,7 +6,7 @@
 * **Outcome (2026-12-04):** `--sync` now turns on ffsubsync's quality gate with ffsubsync's
   own limits. jimaku chooses no other ffsubsync option. Choosing the reference track was
   looked at and not adopted. Both are recorded in the last two sections before "Where the
-  data is".
+  data was".
 
 ## What was measured
 
@@ -510,9 +510,9 @@ above rests on this library, not on common practice.
 - The planned size was two functions, about 40 lines, in `postprocess.py`: one that runs
   ffprobe and one pure function from the stream list to `s:N`, `a:N` or `None`.
 
-## Where the data is
+## Where the data was
 
-Harness, raw results, the stream inventory and the copied tracks are in
+Harness, raw results, the stream inventory and the copied tracks were in
 `/tmp/claude-1000/s/879257665407/scratchpad` (`tools/`, `bench/results.jsonl`,
-`inventory.json`, `bench/`).
-That folder is temporary and holds about 5 GB.
+`inventory.json`, `bench/`), about 5 GB.
+That folder was temporary and no longer exists (checked on 2026-12-18).

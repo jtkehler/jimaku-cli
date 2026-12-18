@@ -431,7 +431,7 @@ indicator. There is no start line. The subject can be a video's filename, so it 
 with `inline()` and held in a Rich `Text`, which is never read as markup or as a format
 string. That `Text` is cropped to one row: a filename wider than the terminal neither wraps
 nor squeezes out the spinner. Each argument in `working()` answers a trap measured in the
-[output redesign](docs/superpowers/specs/2026-11-28-output-redesign-design.md) (§4.6), and each
+[output redesign](docs/2026-11-28-output-redesign-design.md) (§4.6), and each
 has a test; do not drop one without reading it.
 
 **jimaku adds no color of its own.** Rows, the summary and `error:` lines are plain

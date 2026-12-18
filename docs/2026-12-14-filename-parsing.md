@@ -295,7 +295,7 @@ The distinction matters. `Show - 03.5.srt` currently gives 3 locally and no
 remote range. Yet nine `Bloody Heart` files have tokens
 like `1.ja` for which GuessIt recovers the local number. Sharing the library
 results leaves these policy decisions independent. Track changes to specials,
-fractions and malformed names separately in [known issues 1 and 2](../../known-issues.md).
+fractions and malformed names separately in [known issues 1 and 2](known-issues.md).
 
 ## 2. Apply one GuessIt configuration
 
@@ -344,7 +344,7 @@ GuessIt cases. No filename-specific overrides.
   will change. `WEBRip.Amazon` and `AMZN.WEB-DL` can produce `Amazon` and
   `Amazon Prime` respectively. Keep the exact parsed identity for matching.
   Leave service aliases and output-label migration to
-  [issue 4](../../known-issues.md#4-different-releases-can-collapse-into-one-output).
+  [issue 4](known-issues.md#4-different-releases-can-collapse-into-one-output).
 
 **Leave out of the shared defaults.** The more elaborate suffix and conflict
 rules changed language and edition data but gave identical releases, titles
@@ -448,9 +448,8 @@ air dates and other literal differences can still require another prompt.
 - [x] Count library calls for two patterns, renaming, a numberless video,
   repeated entry selection and immediate download. Run parser, search,
   download and format tests, then the full suite, Ruff and basedpyright.
-  Update the parsing contract in `CLAUDE.md` and close
-  [issue 10](../../known-issues.md#10-release_pattern-keeps-exact-stems-for-most-unparseable-release-episodes)
-  only after the checks pass.
+  Update the parsing contract in `CLAUDE.md` and close issue 10 on exact-stem
+  release patterns only after the checks pass.
 - [x] Repeat the comparison on `~/Documents/jimaku_subtitles/manifest.json`
   and `~/Documents/kitsunekko-mirror/episode-manifest.jsonl`. In Kitsunekko,
   restrict to non-uncertain TV episodes with one integer label. With the

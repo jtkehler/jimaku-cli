@@ -15,9 +15,10 @@ are unchanged, with two exceptions that follow from shared code: its `error:` li
 their color with everyone else's (§4.5), and its two transfer-error messages take the safe
 wording of §4.4.
 
-This supersedes the [September 10 output design](2026-09-10-output-verbosity-design.md) and the
-2026-11-14 WIP draft. It would replace the "Logging and exit status" section of `CLAUDE.md`
-(see [Contract changes](#7-contract-changes)).
+This supersedes the September 10 output design and the 2026-11-14 WIP draft. It would replace
+the "Logging and exit status" section of `CLAUDE.md` (see
+[Contract changes](#7-contract-changes)). The September 10 design has since been deleted; it
+is in git history at `f8b076c` as `docs/superpowers/specs/2026-09-10-output-verbosity-design.md`.
 
 Three choices were put to Jack and are settled: rows show the remote filename (§4.1), no
 color is added to the rows for now (§4.5), and a sync shows a transient Rich line only in an
