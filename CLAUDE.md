@@ -489,6 +489,7 @@ Use `uv run` for development and verification rather than separate package build
 ```sh
 uv run pytest -q
 uv run ruff check .
+uv run ruff format --check .
 uv run basedpyright
 ```
 
