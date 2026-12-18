@@ -119,9 +119,15 @@ def test_sync_subtitle_cleans_up_when_argument_parsing_fails(
                 "--apply-offset-seconds -1.5 --ffmpeg-path '/opt/my ffmpeg/bin'"
             ),
             [
-                "--reference-stream", "0:s:2", "--reference-stream", "0:s:1",
-                "--no-fix-framerate", "--apply-offset-seconds", "-1.5",
-                "--ffmpeg-path", "/opt/my ffmpeg/bin",
+                "--reference-stream",
+                "0:s:2",
+                "--reference-stream",
+                "0:s:1",
+                "--no-fix-framerate",
+                "--apply-offset-seconds",
+                "-1.5",
+                "--ffmpeg-path",
+                "/opt/my ffmpeg/bin",
             ],
         ),
     ],
@@ -239,7 +245,9 @@ def test_alignment_has_no_metadata_when_ffsubsync_reports_none(tmp_path, monkeyp
 
 
 @pytest.mark.parametrize("fails", [False, True])
-def test_what_ffsubsync_writes_to_stderr_is_captured(tmp_path, monkeypatch, capsys, fails):
+def test_what_ffsubsync_writes_to_stderr_is_captured(
+    tmp_path, monkeypatch, capsys, fails
+):
     """Its tqdm bar would otherwise draw over the spinner, and into cron mail."""
     subtitle = tmp_path / "Show.srt"
     subtitle.write_text("original")

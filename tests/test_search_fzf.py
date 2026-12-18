@@ -72,12 +72,24 @@ def child_main(mode: str, directory: str) -> None:
             self.api_key: str = api_key
 
         def search_entries(self, query: str, *, anime: bool) -> list[Entry]:
-            print(f"[fixture API] search_entries {query!r} anime={anime}", file=sys.stderr)
+            print(
+                f"[fixture API] search_entries {query!r} anime={anime}", file=sys.stderr
+            )
             if mode == "manual":
                 return []
             entries = [
-                Entry(42, "Fixture API: 別の作品", "2026-01-01T00:00:00Z", EntryFlags(anime=True)),
-                Entry(99, "Fixture API: 葬送のフリーレン", "2026-01-01T00:00:00Z", EntryFlags(anime=True)),
+                Entry(
+                    42,
+                    "Fixture API: 別の作品",
+                    "2026-01-01T00:00:00Z",
+                    EntryFlags(anime=True),
+                ),
+                Entry(
+                    99,
+                    "Fixture API: 葬送のフリーレン",
+                    "2026-01-01T00:00:00Z",
+                    EntryFlags(anime=True),
+                ),
             ]
             if mode == "retry":
                 if query == "見つからない作品":
@@ -115,7 +127,9 @@ def child_main(mode: str, directory: str) -> None:
             if mode == "choose-collision":
                 labels = ["Show\n", r"Show\n"]
             elif mode == "choose-bulk":
-                labels = [f"Release {index:03} " + "日本語" * 60 for index in range(350)]
+                labels = [
+                    f"Release {index:03} " + "日本語" * 60 for index in range(350)
+                ]
             try:
                 _, result = search.choose(
                     "Fixture choice",
@@ -189,7 +203,9 @@ def stop_process(process: subprocess.Popen[bytes]) -> None:
 class TerminalSession:
     """Small PTY driver: finite waits, CPR replies, separate payload capture."""
 
-    def __init__(self, command: list[str], environment: dict[str, str], cwd: Path) -> None:
+    def __init__(
+        self, command: list[str], environment: dict[str, str], cwd: Path
+    ) -> None:
         try:
             master, slave = pty.openpty()
         except OSError as exc:
@@ -276,7 +292,9 @@ class TerminalSession:
     def wait_for(self, text: str, *, after: int = 0) -> None:
         deadline = time.monotonic() + TIMEOUT
         while text.encode() not in ANSI_CSI.sub(b"", bytes(self.terminal[after:])):
-            assert time.monotonic() < deadline, f"waiting for {text!r}\n{self.diagnostic()}"
+            assert time.monotonic() < deadline, (
+                f"waiting for {text!r}\n{self.diagnostic()}"
+            )
             assert self.process.poll() is None, self.diagnostic()
             self.pump()
 
@@ -336,7 +354,9 @@ def test_choose_multi_returns_mark_order_not_input_order(
         assert session.terminal.count(FZF_STARTED) == 1
 
 
-def test_identical_escaped_labels_keep_distinct_indices(child_command: ChildCommand) -> None:
+def test_identical_escaped_labels_keep_distinct_indices(
+    child_command: ChildCommand,
+) -> None:
     with start_session(child_command, "choose-collision") as session:
         session.wait_for("2/2")
         # Both labels display as Show\\n; move to the second without searching.
@@ -371,9 +391,13 @@ def test_choose_multi_enter_without_marks_selects_current_row(
 
 
 @pytest.mark.parametrize("mode", ["choose", "choose-multi"])
-@pytest.mark.parametrize("key", [b"\x1b", b"\x03", b"\x04"], ids=["esc", "ctrl-c", "eof"])
+@pytest.mark.parametrize(
+    "key", [b"\x1b", b"\x03", b"\x04"], ids=["esc", "ctrl-c", "eof"]
+)
 def test_choose_cancellation_emits_no_selection(
-    child_command: ChildCommand, mode: str, key: bytes,
+    child_command: ChildCommand,
+    mode: str,
+    key: bytes,
 ) -> None:
     with start_session(child_command, mode) as session:
         session.wait_for("3/3")
@@ -395,24 +419,30 @@ def select_fixture_entry(session: TerminalSession) -> None:
     assert session.stdout == b"", session.diagnostic()
 
 
-@pytest.mark.parametrize("env_options", [
-    {},
-    {
-        "JIMAKU_SEARCH_PREFER_FORMAT": "ASS",
-        "JIMAKU_SEARCH_ALL": "true",
-        "JIMAKU_SEARCH_ANIME": "false",
-        "JIMAKU_SEARCH_DOWNLOAD": "true",
-        "JIMAKU_SEARCH_RENAME": "false",
-    },
-])
+@pytest.mark.parametrize(
+    "env_options",
+    [
+        {},
+        {
+            "JIMAKU_SEARCH_PREFER_FORMAT": "ASS",
+            "JIMAKU_SEARCH_ALL": "true",
+            "JIMAKU_SEARCH_ANIME": "false",
+            "JIMAKU_SEARCH_DOWNLOAD": "true",
+            "JIMAKU_SEARCH_RENAME": "false",
+        },
+    ],
+)
 def test_search_fixture_api_emits_only_complete_command_in_mark_order(
-    child_command: ChildCommand, env_options: dict[str, str],
+    child_command: ChildCommand,
+    env_options: dict[str, str],
 ) -> None:
     child_command.environment.update(env_options)
     with start_session(child_command, "search") as session:
         select_fixture_entry(session)
         # Mix Shift-Tab and Tab; order must be Gamma, Alpha, not listing order.
-        for count, (label, key) in enumerate((("Gamma", b"\x1b[Z"), ("Alpha", b"\t")), 1):
+        for count, (label, key) in enumerate(
+            (("Gamma", b"\x1b[Z"), ("Alpha", b"\t")), 1
+        ):
             session.query(label, 3)
             offset = session.send(key)
             session.wait_for(f"({count})", after=offset)
@@ -420,8 +450,15 @@ def test_search_fixture_api_emits_only_complete_command_in_mark_order(
         _ = session.send(b"\r")
         assert session.finish() == 0, session.diagnostic()
         expected = [
-            "jimaku", "download", str(child_command.videos.resolve()), "--id", "99",
-            "--release", "Gamma", "--release", "Alpha",
+            "jimaku",
+            "download",
+            str(child_command.videos.resolve()),
+            "--id",
+            "99",
+            "--release",
+            "Gamma",
+            "--release",
+            "Alpha",
         ]
         if env_options:
             expected.extend(["--prefer-format", "ass", "--all"])
@@ -432,7 +469,9 @@ def test_search_fixture_api_emits_only_complete_command_in_mark_order(
         assert b"[fixture API] get_files 99" in session.terminal
         assert b"Entry:" in session.terminal
         assert b"Subtitle release:" in session.terminal
-        assert list(child_command.videos.iterdir()) == [child_command.videos / "Show - 01.mkv"]
+        assert list(child_command.videos.iterdir()) == [
+            child_command.videos / "Show - 01.mkv"
+        ]
 
 
 def test_search_ctrl_r_retries_manual_queries_with_and_without_local_matches(
@@ -531,7 +570,9 @@ def test_search_esc_returns_from_release_selection_to_entries(
         ]
 
 
-def test_search_ctrl_x_finishes_with_earlier_releases(child_command: ChildCommand) -> None:
+def test_search_ctrl_x_finishes_with_earlier_releases(
+    child_command: ChildCommand,
+) -> None:
     (child_command.videos / "Show - 02.mkv").touch()
     with start_session(child_command, "search") as session:
         select_fixture_entry(session)
@@ -568,7 +609,9 @@ def test_search_ctrl_x_finishes_with_earlier_releases(child_command: ChildComman
     ],
 )
 def test_search_fixture_api_cancellation_has_no_partial_command(
-    child_command: ChildCommand, stage: str, key: bytes,
+    child_command: ChildCommand,
+    stage: str,
+    key: bytes,
 ) -> None:
     if stage == "later-release":
         (child_command.videos / "Show - 02.mkv").touch()
@@ -602,7 +645,9 @@ def test_search_fixture_api_cancellation_has_no_partial_command(
 @pytest.mark.parametrize("key", [b"\x03", b"\x04"], ids=["ctrl-c", "eof"])
 @pytest.mark.parametrize("mode", ["manual", "retry"])
 def test_search_fixture_api_manual_title_cancel_keeps_input_echo_off_stdout(
-    child_command: ChildCommand, key: bytes, mode: str,
+    child_command: ChildCommand,
+    key: bytes,
+    mode: str,
 ) -> None:
     with start_session(child_command, mode) as session:
         if mode == "retry":
@@ -621,7 +666,9 @@ def test_search_fixture_api_manual_title_cancel_keeps_input_echo_off_stdout(
         assert session.terminal.count(FZF_STARTED) == (1 if mode == "retry" else 0)
 
 
-def test_pty_cleanup_reaps_fzf_after_a_test_failure(child_command: ChildCommand) -> None:
+def test_pty_cleanup_reaps_fzf_after_a_test_failure(
+    child_command: ChildCommand,
+) -> None:
     session = start_session(child_command, "choose")
     with pytest.raises(RuntimeError, match="intentional cleanup probe"), session:
         session.wait_for("3/3")
@@ -656,7 +703,9 @@ def test_search_fixture_api_without_controlling_tty_fails_cleanly(
             for message in (b"tty", b"terminal", b"inappropriate ioctl")
         ), stderr
         assert b"Traceback" not in stderr
-        assert list(child_command.videos.iterdir()) == [child_command.videos / "Show - 01.mkv"]
+        assert list(child_command.videos.iterdir()) == [
+            child_command.videos / "Show - 01.mkv"
+        ]
 
 
 if __name__ == "__main__":

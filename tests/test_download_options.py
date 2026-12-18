@@ -39,8 +39,14 @@ def invoke(directory, client, *flags):
     return CliRunner().invoke(
         app,
         [
-            "--id", "1", str(directory), "--release", "re:.",
-            "--no-overwrite", "--no-sync", *flags,
+            "--id",
+            "1",
+            str(directory),
+            "--release",
+            "re:.",
+            "--no-overwrite",
+            "--no-sync",
+            *flags,
         ],
         obj=state(client),
         catch_exceptions=False,

@@ -65,10 +65,16 @@ def child_main(behaviour: str, arguments: list[str]) -> None:
             return [self.get_entry(42)]
 
         def get_entry(self, entry_id: int) -> Entry:
-            return Entry(entry_id, "Show", "2026-01-01T00:00:00Z", EntryFlags(anime=True))
+            return Entry(
+                entry_id, "Show", "2026-01-01T00:00:00Z", EntryFlags(anime=True)
+            )
 
         def get_files(self, entry_id: int) -> list[FileEntry]:
-            return [FileEntry("https://fixture.invalid/sub", REMOTE, 1, "2026-01-01T00:00:00Z")]
+            return [
+                FileEntry(
+                    "https://fixture.invalid/sub", REMOTE, 1, "2026-01-01T00:00:00Z"
+                )
+            ]
 
         def download_file(self, url: str, dest: Path) -> None:
             _ = dest.write_text("original")
@@ -121,7 +127,13 @@ class Child:
 
     def download(self, *flags: str, behaviour: str = "align") -> list[str]:
         return self.command(
-            "download", str(self.videos), "--id", "1", "--sync", *flags, behaviour=behaviour
+            "download",
+            str(self.videos),
+            "--id",
+            "1",
+            "--sync",
+            *flags,
+            behaviour=behaviour,
         )
 
 
@@ -161,7 +173,9 @@ def replay(output: bytes) -> tuple[list[str], bool]:
             cursor_shown = final == "h"
         else:
             assert final == "m", f"unexpected control sequence {token!r}"
-    screen = [lines.get(index, "").rstrip() for index in range(max(lines, default=-1) + 1)]
+    screen = [
+        lines.get(index, "").rstrip() for index in range(max(lines, default=-1) + 1)
+    ]
     while screen and not screen[-1]:
         _ = screen.pop()
     return screen, cursor_shown
@@ -177,7 +191,9 @@ def wait_for_a_turning_spinner(session: TerminalSession) -> None:
     """Return once the line has been redrawn with a second spinner frame."""
     deadline = time.monotonic() + TIMEOUT
     while len({frame[-1] for frame in frames(session)} & set(SPINNER)) < 2:
-        assert time.monotonic() < deadline, f"waiting for the spinner\n{session.diagnostic()}"
+        assert time.monotonic() < deadline, (
+            f"waiting for the spinner\n{session.diagnostic()}"
+        )
         assert session.process.poll() is None, session.diagnostic()
         session.pump()
 
@@ -205,14 +221,18 @@ def test_the_syncing_line_is_drawn_and_then_replaced_by_its_row(
     assert session.stdout == b""
     # Every frame is the row to come, with a spinner where its detail will be...
     drawn = frames(session)
-    assert all(re.fullmatch(rf"  syncing     E01  [{SPINNER}]", frame) for frame in drawn), drawn
+    assert all(
+        re.fullmatch(rf"  syncing     E01  [{SPINNER}]", frame) for frame in drawn
+    ), drawn
     # ...and is gone when the row is printed: the screen ends with the rows alone.
     assert replay(terminal) == ([child.header, DOWNLOADED, outcome, "", tally], True)
     assert NATIVE_BAR.encode() not in terminal
     assert b"fixture alignment" not in terminal
 
 
-def test_a_filename_subject_is_drawn_as_text_and_leaves_the_spinner_room(child: Child) -> None:
+def test_a_filename_subject_is_drawn_as_text_and_leaves_the_spinner_room(
+    child: Child,
+) -> None:
     # A numberless video is its own subject. Rich would read the brackets as markup
     # and the braces as a format field, and the escape would reach the terminal.
     video = "[erai-raws] Movie {BD}\x1b[m with a title wider than the terminal.mkv"
@@ -265,7 +285,10 @@ def test_only_a_default_run_on_an_interactive_terminal_draws_the_line(
         with TerminalSession(command, environment, ROOT) as session:
             exit_code = session.finish()
         # The terminal driver, not jimaku, turns each newline into CR LF.
-        stdout, output = bytes(session.stdout), bytes(session.terminal).replace(b"\r\n", b"\n")
+        stdout, output = (
+            bytes(session.stdout),
+            bytes(session.terminal).replace(b"\r\n", b"\n"),
+        )
     else:
         result = subprocess.run(
             command,
@@ -305,7 +328,16 @@ def test_search_download_with_sync_keeps_stdout_to_the_command(child: Child) -> 
         assert session.finish() == 0, session.diagnostic()
     terminal = bytes(session.terminal)
 
-    payload = ["jimaku", "download", str(child.videos), "--id", "42", "--release", "Group", "--sync"]
+    payload = [
+        "jimaku",
+        "download",
+        str(child.videos),
+        "--id",
+        "42",
+        "--release",
+        "Group",
+        "--sync",
+    ]
     assert session.stdout.decode() == shlex.join(payload) + "\n"
     header = f"Show (https://jimaku.cc/entry/42) -> {child.videos.name}/"
     assert b"syncing" in terminal

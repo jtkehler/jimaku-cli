@@ -40,7 +40,9 @@ def test_overlapping_transfers_own_their_temporary_files(
     first = transfer_client(monkeypatch, first_chunks)
     second = transfer_client(monkeypatch, lambda chunk_size: iter([b"second-complete"]))
     with ThreadPoolExecutor(max_workers=1) as executor:
-        pending = executor.submit(first.download_file, "https://example.invalid/1", destination)
+        pending = executor.submit(
+            first.download_file, "https://example.invalid/1", destination
+        )
         try:
             assert first_streaming.wait(5), "first transfer never started"
             assert destination.read_bytes() == b"original"

@@ -57,7 +57,11 @@ def sync_subtitle(
         # so the user's options set them. The flag itself has no off form.
         args = make_parser().parse_args(
             [
-                str(video), "-i", str(subtitle), "-o", str(synced),
+                str(video),
+                "-i",
+                str(subtitle),
+                "-o",
+                str(synced),
                 "--skip-sync-on-low-quality",
                 *shlex.split(ffsubsync_args),
             ]

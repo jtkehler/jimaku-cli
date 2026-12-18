@@ -42,7 +42,9 @@ def cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def remote(name: str) -> FileEntry:
-    return FileEntry("https://example.invalid/subtitle", name, 8, "2026-01-01T00:00:00Z")
+    return FileEntry(
+        "https://example.invalid/subtitle", name, 8, "2026-01-01T00:00:00Z"
+    )
 
 
 def entry(anilist_id: int | None = 200, *, movie: bool = False) -> Entry:
@@ -316,7 +318,10 @@ def test_listing_matches_fullwidth_remote_names_and_preserves_raw_names() -> Non
         ("[Ｇｒｏｕｐ] Show.S01E01.AMZN.WEB-DL.ja[sdh].srt", "Group"),
         ("Show.S01E01.WEBRip.Amazon.ja[sdh].srt", "Amazon"),
         ("Show - 01.SDH.srt", None),
-        ("[WOWOWrip] Fate／stay night [Heaven's Feel] I.presage flower.ja.srt", "WOWOWrip"),
+        (
+            "[WOWOWrip] Fate／stay night [Heaven's Feel] I.presage flower.ja.srt",
+            "WOWOWrip",
+        ),
     ],
 )
 def test_parse_release_normalizes_and_prefers_the_group(

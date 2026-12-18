@@ -95,7 +95,9 @@ class StubClient:
         self.downloaded: list[Path] = []
 
     def get_entry(self, entry_id: int) -> Entry:
-        return Entry(entry_id, self.entry_name, "2026-01-01T00:00:00Z", self.entry_flags)
+        return Entry(
+            entry_id, self.entry_name, "2026-01-01T00:00:00Z", self.entry_flags
+        )
 
     def get_files(self, entry_id: int) -> list[FileEntry]:
         if isinstance(self.listing, Exception):
@@ -167,7 +169,11 @@ def run(
 def logging_state() -> tuple[int, list[logging.Handler], list[int]]:
     """Root's level and handlers, and the levels of the namespaces diagnostics own."""
     root = logging.getLogger()
-    return root.level, root.handlers[:], [logging.getLogger(name).level for name in LOGGED]
+    return (
+        root.level,
+        root.handlers[:],
+        [logging.getLogger(name).level for name in LOGGED],
+    )
 
 
 def fill(template: list[str], directory: Path, flag: str = "") -> list[str]:
@@ -242,7 +248,10 @@ def test_a_run_prints_a_header_a_row_per_operation_and_a_tally(library, flags):
     assert result.stdout == ""
     assert result.exit_code == 0
     # Verbosity never changes which files are written.
-    assert client.downloaded == [directory / subtitle_name(1), directory / subtitle_name(2)]
+    assert client.downloaded == [
+        directory / subtitle_name(1),
+        directory / subtitle_name(2),
+    ]
 
 
 def test_rows_are_the_documented_shape(library):
@@ -338,7 +347,9 @@ def test_a_numberless_video_is_named_by_its_own_filename(tmp_path, flags):
 
 
 @pytest.mark.parametrize("flags", VERBOSITIES)
-def test_a_listing_failure_after_the_header_ends_the_run_without_a_tally(library, flags):
+def test_a_listing_failure_after_the_header_ends_the_run_without_a_tally(
+    library, flags
+):
     directory = library(1, 2)
 
     result = run(directory, StubClient(JimakuError(401, "Unauthorized")), *flags)
@@ -387,7 +398,9 @@ def test_a_default_run_prints_its_header_before_requesting_the_listing(library, 
 
     first, second = header(directory), "<listing requested>"
     # A quiet run waits for its first shown row, so a run with none stays silent.
-    assert result.stderr.splitlines()[:2] == ([second, first] if quiet else [first, second])
+    assert result.stderr.splitlines()[:2] == (
+        [second, first] if quiet else [first, second]
+    )
 
 
 @pytest.mark.parametrize(
@@ -397,7 +410,11 @@ def test_a_default_run_prints_its_header_before_requesting_the_listing(library, 
         ([], [], "no subtitles"),
         # Archives and stray uploads are not subtitles the release list could match.
         (["[Other] Show - 01.zip"], ["--release", "Group"], "no subtitles"),
-        (["[Other] Show - 01.srt"], ["--release", "Group"], "no subtitles match --release"),
+        (
+            ["[Other] Show - 01.srt"],
+            ["--release", "Group"],
+            "no subtitles match --release",
+        ),
         (["[Other] Show - 01.zip"], [], "no subtitles"),
     ],
 )
@@ -419,7 +436,9 @@ def test_a_missing_row_says_whether_the_release_list_is_why(
 
 
 @pytest.mark.parametrize("movie", [False, True])
-def test_saved_sdh_selection_reports_an_unmatched_release(tmp_path: Path, movie: bool) -> None:
+def test_saved_sdh_selection_reports_an_unmatched_release(
+    tmp_path: Path, movie: bool
+) -> None:
     (tmp_path / "Show - 01.mkv").touch()
     client = StubClient([named("Show.S01E01.1080p.AMZN.WEB-DL.ja[sdh].srt")])
     client.entry_flags = EntryFlags(movie=movie)
@@ -449,7 +468,9 @@ def test_release_normalizes_plain_names_only(
     result = run(tmp_path, client, "--all", release=pattern)
 
     assert result.exit_code == 0, result.stderr
-    assert client.downloaded == [tmp_path / f"[{group}] Show - 01.srt" for group in expected]
+    assert client.downloaded == [
+        tmp_path / f"[{group}] Show - 01.srt" for group in expected
+    ]
 
 
 # What must never be printed.
@@ -463,14 +484,18 @@ def test_release_normalizes_plain_names_only(
         (refused, "connection failed", "ConnectionError <- gaierror"),
     ],
 )
-def test_a_network_failure_never_prints_its_message(library, flags, error, words, chain):
+def test_a_network_failure_never_prints_its_message(
+    library, flags, error, words, chain
+):
     directory = library(1)
     client = StubClient([remote(1)], download_errors={subtitle_name(1): error()})
 
     result = run(directory, client, *flags)
 
     assert result.exit_code == 1
-    assert row("failed", 1, f"{words}: {subtitle_name(1)}") in result.stderr.splitlines()
+    assert (
+        row("failed", 1, f"{words}: {subtitle_name(1)}") in result.stderr.splitlines()
+    )
     assert "SECRETSIG" not in result.stderr and "sub.srt" not in result.stderr
     # Verbose names the classes behind the failure instead of printing a traceback,
     # whose frames are all in requests and whose last line is the unsafe message.
@@ -505,7 +530,10 @@ def test_a_malformed_api_key_is_never_printed(library, monkeypatch, command, fla
         arguments += ["--id", "1"]
 
     result = runner.invoke(
-        cli.app, arguments, env={"JIMAKU_API_KEY": " DUMMY_KEY_123"}, catch_exceptions=False
+        cli.app,
+        arguments,
+        env={"JIMAKU_API_KEY": " DUMMY_KEY_123"},
+        catch_exceptions=False,
     )
 
     assert result.exit_code == 1
@@ -535,7 +563,9 @@ def test_a_warning_from_another_library_stays_out_of_verbose_output(library):
 
 
 @pytest.mark.parametrize("flags", VERBOSITIES)
-def test_control_characters_are_escaped_in_rows_and_logs(tmp_path, alignment_backend, flags):
+def test_control_characters_are_escaped_in_rows_and_logs(
+    tmp_path, alignment_backend, flags
+):
     alignment_backend(log="extracting speech from evil\x1b[31m.mkv")
     (tmp_path / "Kimi no Na wa\x1b[31m.mkv").write_bytes(b"")
     client = StubClient([named("evil\n\x1b[2J.srt")])
@@ -648,7 +678,9 @@ def test_a_movie_entry_reads_no_episode_number_from_a_video(tmp_path: Path) -> N
     assert result.exit_code == 0
 
 
-def test_an_unreadable_episode_number_fails_outside_a_movie_entry(tmp_path: Path) -> None:
+def test_an_unreadable_episode_number_fails_outside_a_movie_entry(
+    tmp_path: Path,
+) -> None:
     _ = (tmp_path / "Show.S01.mkv").write_bytes(b"")
 
     result = run(tmp_path, StubClient([remote(1)]))
@@ -661,9 +693,13 @@ def test_an_unreadable_episode_number_fails_outside_a_movie_entry(tmp_path: Path
     assert result.exit_code == 1
 
 
-def test_fullwidth_episode_names_match_and_preserve_raw_filenames(tmp_path: Path) -> None:
+def test_fullwidth_episode_names_match_and_preserve_raw_filenames(
+    tmp_path: Path,
+) -> None:
     _ = (tmp_path / "水曜日の情事 ＃01.mkv").write_bytes(b"")
-    client = StubClient([named("水曜日の情事 ＃01.srt"), named("水曜日の情事 ＃02.srt")])
+    client = StubClient(
+        [named("水曜日の情事 ＃01.srt"), named("水曜日の情事 ＃02.srt")]
+    )
 
     result = run(tmp_path, client)
 
@@ -696,7 +732,9 @@ def test_root_download_ignores_search_preferences(
     directory = library(1)
     files = [
         FileEntry(
-            f"https://example.invalid/{name}", name, len(SUBTITLE_BODY),
+            f"https://example.invalid/{name}",
+            name,
+            len(SUBTITLE_BODY),
             "2026-01-01T00:00:00Z",
         )
         for name in ("[A] Show - 01.ass", "[A] Show - 01.srt", "[B] Show - 01.srt")
@@ -738,7 +776,8 @@ def test_root_download_ignores_search_preferences(
     assert client.downloaded == [srt]
 
     explicit = runner.invoke(
-        cli.app, [*args, "--prefer-format", "ASS", "--overwrite"],
+        cli.app,
+        [*args, "--prefer-format", "ASS", "--overwrite"],
         catch_exceptions=False,
     )
 
@@ -888,7 +927,8 @@ def test_an_align_failure_names_its_class_and_keeps_its_message_for_verbose(
     assert ("Traceback" in result.stderr) == verbose
     assert ("RuntimeError: ffmpeg missing" in result.stderr) == verbose
     assert (
-        f"DEBUG jimaku_cli.download: Alignment failed for {subtitle_name(1)}" in result.stderr
+        f"DEBUG jimaku_cli.download: Alignment failed for {subtitle_name(1)}"
+        in result.stderr
     ) == verbose
 
 
@@ -900,7 +940,9 @@ def test_a_failed_alignment_names_the_remote_file_and_keeps_the_download(
     alignment_backend(succeeds=failure != "alignment")
     if failure == "install":
         monkeypatch.setattr(
-            postprocess.os, "replace", _raising(PermissionError(13, "Permission denied"))
+            postprocess.os,
+            "replace",
+            _raising(PermissionError(13, "Permission denied")),
         )
     directory = library(1)
     saved = "[Group] Show - 01 [1080p].group.ja.srt" if rename else subtitle_name(1)
@@ -1091,7 +1133,9 @@ def test_a_missing_key_does_not_mask_usage_errors(
 
 
 @pytest.mark.parametrize("command", [(), ("download",), ("search",)])
-def test_help_lists_the_global_options_in_their_own_panel(command: tuple[str, ...]) -> None:
+def test_help_lists_the_global_options_in_their_own_panel(
+    command: tuple[str, ...],
+) -> None:
     result = invoke(StubClient(), *command, "--help")
 
     assert result.exit_code == 0, result.stderr

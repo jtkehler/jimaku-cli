@@ -50,9 +50,14 @@ def download(tmp_path):
         result = CliRunner().invoke(
             app,
             [
-                "--id", "1", str(tmp_path),
-                "--no-all", "--no-rename", "--no-overwrite",
-                "--no-sync", *flags,
+                "--id",
+                "1",
+                str(tmp_path),
+                "--no-all",
+                "--no-rename",
+                "--no-overwrite",
+                "--no-sync",
+                *flags,
             ],
             obj=state(client),
             catch_exceptions=False,
@@ -150,7 +155,11 @@ def test_equal_format_rank_uses_recency_then_filename(patterns):
     original = files.copy()
 
     assert filter_release(files, patterns, movie=False) == [
-        new_srt_a, new_srt_b, old_srt, new_vtt, old_ass,
+        new_srt_a,
+        new_srt_b,
+        old_srt,
+        new_vtt,
+        old_ass,
     ]
     assert files == original
 

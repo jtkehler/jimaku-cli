@@ -115,7 +115,11 @@ def download(
         raise typer.Exit(1)
 
     # Before any download: the next run would skip a subtitle saved without its sync.
-    if sync and shutil.which("ffmpeg") is None and "--ffmpeg-path" not in ffsubsync_args:
+    if (
+        sync
+        and shutil.which("ffmpeg") is None
+        and "--ffmpeg-path" not in ffsubsync_args
+    ):
         log_error("--sync needs ffmpeg on PATH")
         raise typer.Exit(1)
 

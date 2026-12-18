@@ -132,9 +132,9 @@ def parse_titles(filename: str) -> list[str]:
 
 ```python
 # Before entry selection
-videos.sort(key=lambda path: (
-    (ep := parse_episode(path.name)) is None, ep or 0, path.name
-))
+videos.sort(
+    key=lambda path: ((ep := parse_episode(path.name)) is None, ep or 0, path.name)
+)
 queries = parse_titles(videos[0].name)
 entries = find_entries(client, queries, anime=anime)
 
@@ -156,8 +156,10 @@ for video in videos:
     if not candidates:
         continue
     key, selected = choose(
-        "Subtitle release", [file.name for file in candidates],
-        multi=True, keys=keys,
+        "Subtitle release",
+        [file.name for file in candidates],
+        multi=True,
+        keys=keys,
     )
     # Keep the existing Esc and Ctrl-X handling here.
     for index in selected:

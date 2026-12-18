@@ -190,9 +190,15 @@ def renumber(rules: Sequence[Rule], episode: int) -> int | None:
     """Where the entry's relation rules move an episode; None if no rule covers it."""
     for rule in rules:
         source, destination = rule.source, rule.destination
-        if episode < source.first or (source.last is not None and episode > source.last):
+        if episode < source.first or (
+            source.last is not None and episode > source.last
+        ):
             continue
-        found = destination.first if destination.single else destination.first + episode - source.first
+        found = (
+            destination.first
+            if destination.single
+            else destination.first + episode - source.first
+        )
         if destination.last is None or found <= destination.last:
             return found
     return None
@@ -207,7 +213,10 @@ def load_rules(client: JimakuClient, entry: Entry) -> list[Rule]:
         return []
     relations = _relations(client)
     return [
-        Rule(EpisodeRange.from_json(item["source"]), EpisodeRange.from_json(item["destination"]))
+        Rule(
+            EpisodeRange.from_json(item["source"]),
+            EpisodeRange.from_json(item["destination"]),
+        )
         for item in relations["relations"].get(str(entry.anilist_id), [])
         if item["anilist_id"] == entry.anilist_id
     ]
@@ -229,7 +238,9 @@ def _relations(client: JimakuClient) -> dict[str, Any]:
     path = Path(typer.get_app_dir(APP_NAME)) / RELATIONS_FILE
     try:
         cached = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(cached["hash"], str) or not isinstance(cached["relations"], dict):
+        if not isinstance(cached["hash"], str) or not isinstance(
+            cached["relations"], dict
+        ):
             cached = None
     except (OSError, ValueError, KeyError, TypeError):
         cached = None

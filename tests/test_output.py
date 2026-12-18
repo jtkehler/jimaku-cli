@@ -152,7 +152,10 @@ def test_working_draws_nothing_when_stderr_is_not_a_terminal(capsys, monkeypatch
         (requests.ConnectionError(SIGNED), "connection failed"),
         (requests.exceptions.SSLError(SIGNED), "connection failed"),
         (requests.exceptions.ProxyError(SIGNED), "connection failed"),
-        (requests.exceptions.InvalidHeader("header value: ' SECRETSIG'"), "InvalidHeader"),
+        (
+            requests.exceptions.InvalidHeader("header value: ' SECRETSIG'"),
+            "InvalidHeader",
+        ),
         (requests.exceptions.ChunkedEncodingError(SIGNED), "ChunkedEncodingError"),
         (requests.TooManyRedirects(SIGNED), "TooManyRedirects"),
         (JimakuError(503, f"see https://jimaku.cc{SIGNED}"), "HTTP 503"),
