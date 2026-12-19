@@ -26,13 +26,14 @@ fallback. [FFmpeg](https://ffmpeg.org/download.html) is required only for `--syn
 ## Quick start
 
 Generate an API key on your [Jimaku account page](https://jimaku.cc/account) and
-export it as `JIMAKU_API_KEY`:
+export it as `JIMAKU_API_KEY` (add this to `~/.bashrc` or `~/.zshrc` to persist it
+across sessions):
 
 ```sh
 export JIMAKU_API_KEY='your-api-key'
 ```
 
-In fish, use `set -gx JIMAKU_API_KEY 'your-api-key'`.
+In fish, use `set -Ux JIMAKU_API_KEY 'your-api-key'`.
 
 Run `jimaku search` on a directory of videos (defaults to the current directory;
 subdirectories are not scanned):
