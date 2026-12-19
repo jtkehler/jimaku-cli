@@ -521,6 +521,41 @@ even though their use is not an ordinary top-level callable import. `rich` is de
 search preferences use Typer's native `envvar` support and command quoting uses standard-library
 `shlex`, so neither a separate Python fuzzy matcher, a config-directory dependency, nor a TOML library is needed.
 
+## Releasing
+
+Releases go to [PyPI](https://pypi.org/project/jimaku-cli/) as `jimaku-cli`. `pyproject.toml`
+holds the version and nothing else does, so a release is a version bump on `main` and a tag
+named `v<version>`:
+
+```sh
+uv version --bump patch   # or minor, major; rewrites pyproject.toml and uv.lock
+git commit -am "chore: release $(uv version --short)" && git push
+git tag -a "v$(uv version --short)" -m "v$(uv version --short)"
+git push origin "v$(uv version --short)"
+gh release create "v$(uv version --short)" --verify-tag --generate-notes
+```
+
+`.github/workflows/release.yml` is uv's own
+[publishing workflow](https://docs.astral.sh/uv/guides/integration/github/#publishing-to-pypi);
+keep it in step with that guide rather than redesigning it. Pushing a version tag runs it: it
+builds the sdist and wheel with `uv build`, runs `jimaku --version` from each, generates
+PEP 740 attestations with `astral-sh/attest-action`, and uploads with `uv publish`. Only tags
+shaped like `v0.1.0`, `v0.1.0rc1`, `v0.1.0a1` or `v0.1.0b1` start it. Nothing compares the tag
+with the version: the upload is whatever `pyproject.toml` says at the tagged commit. A PyPI
+version can be yanked but never uploaded again, so a bad release is fixed with a new version.
+
+Authentication is PyPI Trusted Publishing: PyPI accepts the workflow's OIDC token for owner
+`jtkehler`, repository `jimaku-cli`, workflow `release.yml` and environment `pypi`. There is no
+API token and no repository secret. Renaming the workflow file or the environment breaks
+publishing until the trusted publisher on PyPI is changed to match. The upload happens in its
+own job, so the build never runs with `id-token: write`.
+
+The last command is not part of publishing. It writes the GitHub release that the `Changelog`
+project URL points to; there is no `CHANGELOG` file. The README is the PyPI project page, where
+relative links do not resolve: link to files in the repository with absolute
+`https://github.com/jtkehler/jimaku-cli/blob/main/...` URLs. `LICENSE` reaches the sdist and the
+wheel through `license-files`. Tests and `docs/` are in neither.
+
 ## Non-goals
 
 Continuous library monitoring, a directory-to-entry database, per-directory state files,

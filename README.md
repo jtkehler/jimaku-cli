@@ -4,11 +4,14 @@ Download Japanese subtitles from [jimaku.cc](https://jimaku.cc) alongside local 
 
 ## Installation
 
-Install with uv (recommended):
+Install from [PyPI](https://pypi.org/project/jimaku-cli/) with uv (recommended) or pipx:
 
 ```sh
-uv tool install git+https://github.com/jtkehler/jimaku-cli
+uv tool install jimaku-cli
+pipx install jimaku-cli
 ```
+
+Requires Python 3.12 or newer.
 
 The interactive picker bundles fzf on supported platforms, with a system `fzf`
 fallback. [FFmpeg](https://ffmpeg.org/download.html) is required only for `--sync`.
@@ -113,7 +116,7 @@ jimaku's anime-relations rules renumber remote files as the site's own episode f
 does, so a per-season `- 01` also matches a remote file numbered `13`. The video's
 number is not renumbered: an absolute `- 13` does not find a remote `S02E01`, and where
 a rule's ranges overlap one number can match two episodes (see
-[known issues](docs/known-issues.md), #8). The rules are cached in
+[known issues][known-issues], #8). The rules are cached in
 the app directory (`~/.config/jimaku-cli/anime-relations.json` on Linux) and
 revalidated on each run; the cached copy is used while jimaku is unreachable.
 
@@ -136,7 +139,7 @@ All shared booleans default to false. Search alone accepts `--anime` / `--no-ani
 Explicit negative flags override enabled search preferences.
 
 Syncing modifies downloaded subtitles in place. See
-[known issues](docs/known-issues.md) for filename-matching and output-collision
+[known issues][known-issues] for filename-matching and output-collision
 limitations. Use `jimaku search --help` or `jimaku download --help` for all options.
 `-h` is available alongside `--help` on the root command and both subcommands.
 `jimaku --version` prints the installed version and needs no API key.
@@ -245,4 +248,6 @@ Download's built-in option defaults are the `DEFAULT_*` constants near the top o
 generated-command comparisons, including negative flags when overriding a true
 default. Change the constants rather than duplicating values across commands.
 
-[GNU GPL v3](LICENSE).
+[GNU GPL v3 or later](https://github.com/jtkehler/jimaku-cli/blob/main/LICENSE).
+
+[known-issues]: https://github.com/jtkehler/jimaku-cli/blob/main/docs/known-issues.md
