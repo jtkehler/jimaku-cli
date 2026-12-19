@@ -33,7 +33,7 @@ app = typer.Typer()
 @app.command()
 def download(
     ctx: typer.Context,
-    entry_id: Annotated[int, typer.Option("--id", help="jimaku entry ID.")],
+    entry_id: Annotated[int, typer.Option("--id", help="Jimaku entry ID.")],
     directory: Annotated[
         Path, typer.Argument(help="Directory of video files to subtitle.")
     ] = Path("."),
@@ -41,59 +41,56 @@ def download(
         list[str],
         typer.Option(
             help=(
-                "Release to fetch, repeatable; every one that matches is downloaded, "
-                "each to its own file. Matched case-insensitively against the release "
-                "group or streaming service in the remote filename, or prefix with "
-                "`re:` for a regex. Omit to take whatever is there."
+                "Preferred release pattern, repeatable in priority order. "
+                "Matched against the parsed release group or streaming service, or "
+                "prefix with 're:' for a filename regex (both ignore case). "
+                "Omit to accept any release."
             ),
         ),
     ] = DEFAULT_RELEASE,
-    prefer_format: Annotated[
-        Literal["srt", "ass", "ssa", "vtt", "sub"],
-        typer.Option(
-            case_sensitive=False,
-            help=(
-                "Prefer this subtitle format within each release. Other formats "
-                "remain eligible as fallbacks; --all still downloads every match."
-            ),
-        ),
-    ] = DEFAULT_PREFER_FORMAT,
     rename: Annotated[
         bool,
         typer.Option(
             "--rename/--no-rename",
             "-r",
-            help="Rename downloaded subtitles to match their video files.",
+            help="Rename subtitles to match their video files.",
         ),
     ] = DEFAULT_RENAME,
-    overwrite: Annotated[
-        bool,
-        typer.Option(
-            help="Re-download episodes that already have subtitles.",
-        ),
-    ] = DEFAULT_OVERWRITE,
     sync: Annotated[
         bool,
         typer.Option(
             "--sync/--no-sync",
             "-s",
-            help="Align subtitles to the video's audio with ffsubsync.",
+            help="Sync subtitle timing to the video with ffsubsync.",
         ),
     ] = DEFAULT_SYNC,
     ffsubsync_args: Annotated[
         str,
         typer.Option(
-            help=(
-                "Extra ffsubsync options as one quoted string, such as "
-                "'--reference-stream 0:s:1'. Used only with --sync."
-            ),
+            help="Extra ffsubsync options as one quoted string; ignored without --sync.",
         ),
     ] = DEFAULT_FFSUBSYNC_ARGS,
+    overwrite: Annotated[
+        bool,
+        typer.Option(
+            help="Overwrite existing output files instead of skipping them.",
+        ),
+    ] = DEFAULT_OVERWRITE,
+    prefer_format: Annotated[
+        Literal["srt", "ass", "ssa", "vtt", "sub"],
+        typer.Option(
+            case_sensitive=False,
+            help=(
+                "Preferred subtitle format within each release; "
+                "other formats remain eligible."
+            ),
+        ),
+    ] = DEFAULT_PREFER_FORMAT,
     download_all: Annotated[
         bool,
         typer.Option(
             "--all/--no-all",
-            help="Download all matching subtitle files. When disabled, only the best match is downloaded",
+            help="Download every matching subtitle instead of only the best match.",
         ),
     ] = DEFAULT_DOWNLOAD_ALL,
     quiet: Quiet = False,

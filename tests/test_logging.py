@@ -1192,5 +1192,5 @@ def test_version_does_not_pollute_shell_completion() -> None:
     )
 
     assert result.exit_code == 0
-    assert result.stdout.splitlines() == ["download", "search"]
+    assert result.stdout.splitlines() == ["search", "download"]
     assert result.stderr == ""

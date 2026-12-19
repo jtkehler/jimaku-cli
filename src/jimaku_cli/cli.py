@@ -39,7 +39,7 @@ def main(
         ),
     ] = False,
 ) -> None:
-    """A CLI for downloading subtitles from jimaku.cc."""
+    """Download Japanese subtitles from jimaku.cc."""
     api_key = os.environ.get("JIMAKU_API_KEY")
     if not api_key:
         log_error(
@@ -56,5 +56,5 @@ def main(
         show_diagnostics()
 
 
-app.add_typer(download_app)
 app.add_typer(search_app)
+app.add_typer(download_app)

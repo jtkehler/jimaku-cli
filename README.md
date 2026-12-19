@@ -109,20 +109,21 @@ Options shared by `search` and `download` (all booleans default to false):
 
 - `--rename` / `-r` / `--no-rename`: rename subtitles to match their video filename,
   adding the release and `.ja` tag (for example, `Show - 01.netflix.ja.srt`).
-- `--prefer-format`: prefer `srt` (default), `ass`, `ssa`, `vtt`, or `sub` within
-  each release. Other formats remain eligible; files are not converted.
-- `--all` / `--no-all`: download every match instead of the best one per episode.
-- `--overwrite` / `--no-overwrite`: re-download existing targets.
 - `--sync` / `-s` / `--no-sync`: synchronize timing to the video with ffsubsync
   (see [Syncing](#syncing)).
 - `--ffsubsync-args`: extra ffsubsync options as one quoted string; ignored without
   `--sync`.
+- `--overwrite` / `--no-overwrite`: overwrite existing output files instead of
+  skipping them.
+- `--prefer-format`: prefer `srt` (default), `ass`, `ssa`, `vtt`, or `sub` within
+  each release. Other formats remain eligible; files are not converted.
+- `--all` / `--no-all`: download every match instead of the best one per episode.
 
 Search-only options:
 
+- `--download` / `-d` / `--no-download`: run the download after printing the command
+  (print-only by default).
 - `--anime` / `--no-anime` / `--drama`: search anime (default) or live action.
-- `--download` / `-d` / `--no-download`: download after setup (print-only by
-  default).
 
 Download-only options:
 
@@ -212,12 +213,12 @@ defaults.
 | --- | --- |
 | `--download` / `-d` / `--no-download` | `JIMAKU_SEARCH_DOWNLOAD` |
 | `--anime` / `--no-anime` / `--drama` | `JIMAKU_SEARCH_ANIME` |
-| `--prefer-format` | `JIMAKU_SEARCH_PREFER_FORMAT` |
-| `--all` / `--no-all` | `JIMAKU_SEARCH_ALL` |
 | `--rename` / `-r` / `--no-rename` | `JIMAKU_SEARCH_RENAME` |
-| `--overwrite` / `--no-overwrite` | `JIMAKU_SEARCH_OVERWRITE` |
 | `--sync` / `-s` / `--no-sync` | `JIMAKU_SEARCH_SYNC` |
 | `--ffsubsync-args` | `JIMAKU_SEARCH_FFSUBSYNC_ARGS` |
+| `--overwrite` / `--no-overwrite` | `JIMAKU_SEARCH_OVERWRITE` |
+| `--prefer-format` | `JIMAKU_SEARCH_PREFER_FORMAT` |
+| `--all` / `--no-all` | `JIMAKU_SEARCH_ALL` |
 
 In bash (for example, in `~/.bashrc`):
 

@@ -54,7 +54,7 @@ def search(
             file_okay=False,
             readable=True,
             resolve_path=True,
-            help="Directory of video files to set up.",
+            help="Directory of video files to subtitle.",
         ),
     ] = Path("."),
     run_download: Annotated[
@@ -63,7 +63,7 @@ def search(
             "--download/--no-download",
             "-d",
             envvar="JIMAKU_SEARCH_DOWNLOAD",
-            help="Also download subtitles after setup; otherwise only print the command.",
+            help="Run the download after printing the command.",
         ),
     ] = False,
     anime: Annotated[
@@ -76,12 +76,47 @@ def search(
             help="Search anime entries; --no-anime or --drama searches live action.",
         ),
     ] = True,
+    rename: Annotated[
+        bool,
+        typer.Option(
+            "--rename/--no-rename",
+            "-r",
+            envvar="JIMAKU_SEARCH_RENAME",
+            help="Rename subtitles to match their video files.",
+        ),
+    ] = DEFAULT_RENAME,
+    sync: Annotated[
+        bool,
+        typer.Option(
+            "--sync/--no-sync",
+            "-s",
+            envvar="JIMAKU_SEARCH_SYNC",
+            help="Sync subtitle timing to the video with ffsubsync.",
+        ),
+    ] = DEFAULT_SYNC,
+    ffsubsync_args: Annotated[
+        str,
+        typer.Option(
+            envvar="JIMAKU_SEARCH_FFSUBSYNC_ARGS",
+            help="Extra ffsubsync options as one quoted string; ignored without --sync.",
+        ),
+    ] = DEFAULT_FFSUBSYNC_ARGS,
+    overwrite: Annotated[
+        bool,
+        typer.Option(
+            envvar="JIMAKU_SEARCH_OVERWRITE",
+            help="Overwrite existing output files instead of skipping them.",
+        ),
+    ] = DEFAULT_OVERWRITE,
     prefer_format: Annotated[
         Literal["srt", "ass", "ssa", "vtt", "sub"],
         typer.Option(
             case_sensitive=False,
             envvar="JIMAKU_SEARCH_PREFER_FORMAT",
-            help="Preferred format within each release.",
+            help=(
+                "Preferred subtitle format within each release; "
+                "other formats remain eligible."
+            ),
         ),
     ] = DEFAULT_PREFER_FORMAT,
     download_all: Annotated[
@@ -89,41 +124,9 @@ def search(
         typer.Option(
             "--all/--no-all",
             envvar="JIMAKU_SEARCH_ALL",
-            help="Download every matching subtitle.",
+            help="Download every matching subtitle instead of only the best match.",
         ),
     ] = DEFAULT_DOWNLOAD_ALL,
-    rename: Annotated[
-        bool,
-        typer.Option(
-            "--rename/--no-rename",
-            "-r",
-            envvar="JIMAKU_SEARCH_RENAME",
-            help="Name subtitles after their video files.",
-        ),
-    ] = DEFAULT_RENAME,
-    overwrite: Annotated[
-        bool,
-        typer.Option(
-            envvar="JIMAKU_SEARCH_OVERWRITE",
-            help="Re-download existing subtitles.",
-        ),
-    ] = DEFAULT_OVERWRITE,
-    sync: Annotated[
-        bool,
-        typer.Option(
-            "--sync/--no-sync",
-            "-s",
-            envvar="JIMAKU_SEARCH_SYNC",
-            help="Align subtitles to the video's audio.",
-        ),
-    ] = DEFAULT_SYNC,
-    ffsubsync_args: Annotated[
-        str,
-        typer.Option(
-            envvar="JIMAKU_SEARCH_FFSUBSYNC_ARGS",
-            help="Extra ffsubsync options as one quoted string; used only with --sync.",
-        ),
-    ] = DEFAULT_FFSUBSYNC_ARGS,
     quiet: Quiet = False,
     verbose: Verbose = False,
 ) -> None:
@@ -338,7 +341,7 @@ def choose(
     header = (
         "Tab/Shift-Tab: mark in priority order; Enter: accept"
         if multi
-        else "Type to search; Enter: select"
+        else "Type to filter; Enter: select"
     )
     # Key hints get their own line; fzf truncates long header lines on narrow terminals.
     header += "\n" + "; ".join(
