@@ -587,15 +587,29 @@ search preferences use Typer's native `envvar` support and command quoting uses 
 
 ## Releasing
 
-Releases go to [PyPI](https://pypi.org/project/jimaku-cli/) as `jimaku-cli`. `pyproject.toml`
-holds the version and nothing else does, so a release is a version bump on `main` and a tag
-named `v<version>`:
+Releases go to [PyPI](https://pypi.org/project/jimaku-cli/) as `jimaku-cli`. For the first
+release, `pyproject.toml` already declares `0.1.0`. Confirm the
+[pending Trusted Publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)
+is configured on PyPI and skip straight to tagging `v0.1.0`.
+
+For subsequent releases, bump the version on `main` first.
 
 ```sh
 uv version --bump patch   # or minor, major; rewrites pyproject.toml and uv.lock
-git commit -am "chore: release $(uv version --short)" && git push
+git commit -m "chore: release $(uv version --short)" -- pyproject.toml uv.lock && git push
+```
+
+For every release, wait for CI to pass on the exact commit on `main` before tagging it.
+Pushing the tag starts publication immediately.
+
+```sh
 git tag -a "v$(uv version --short)" -m "v$(uv version --short)"
 git push origin "v$(uv version --short)"
+```
+
+Once the PyPI upload succeeds, create the GitHub release for the `Changelog` project URL.
+
+```sh
 gh release create "v$(uv version --short)" --verify-tag --generate-notes
 ```
 
@@ -614,8 +628,7 @@ API token and no repository secret. Renaming the workflow file or the environmen
 publishing until the trusted publisher on PyPI is changed to match. The upload happens in its
 own job, so the build never runs with `id-token: write`.
 
-The last command is not part of publishing. It writes the GitHub release that the `Changelog`
-project URL points to; there is no `CHANGELOG` file. The README is the PyPI project page, where
+There is no `CHANGELOG` file. The README is the PyPI project page, where
 relative links do not resolve: link to files in the repository with absolute
 `https://github.com/jtkehler/jimaku-cli/blob/main/...` URLs. `LICENSE` reaches the sdist and the
 wheel through `license-files`. Tests and `docs/` are in neither.

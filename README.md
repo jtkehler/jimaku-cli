@@ -18,7 +18,10 @@ Or with [pipx](https://pipx.pypa.io/):
 pipx install jimaku-cli
 ```
 
-Requires Python 3.12 or newer.
+Requires Python 3.12 or newer. On Python 3.15, some dependencies do not yet
+have prebuilt wheels and must be compiled from source, which requires a C/C++
+compiler. To install without compiling, pass `--python 3.14` to `uv` or `pipx`
+(for example, `uv tool install --python 3.14 jimaku-cli`).
 
 The interactive picker bundles fzf on supported platforms, with a system `fzf`
 fallback. [FFmpeg](https://ffmpeg.org/download.html) is required only for `--sync`.
