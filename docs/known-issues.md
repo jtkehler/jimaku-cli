@@ -87,7 +87,7 @@ for example when the filename covers multiple episodes.
   every cron run. It would also hide a misnamed new episode under `--quiet`.
 - subliminal refuses the same case: `Episode.fromguess` raises `GuessingError` when a
   guess typed as an episode has no `episode`.[1] It has no whole-listing path, so this
-  is weak evidence for jimaku. One project was checked.
+  is weak evidence for jimaku-cli. One project was checked.
 
 ## 3. Download walks videos in lexical order
 
@@ -156,7 +156,7 @@ Location: `parser.py`, `Listing.for_episode` and `_readings`.
 
 Counts and live responses below were taken on 2026-11-11.
 
-Matching follows jimaku's `?episode=` filter.[2] A remote file answers for the range
+Matching follows Jimaku's `?episode=` filter.[2] A remote file answers for the range
 in its name and for the range the entry's anime-relations rules move that range to.
 The video's number is taken as given and never renumbered. Two consequences follow.
 

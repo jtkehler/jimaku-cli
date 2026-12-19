@@ -14,6 +14,13 @@ interactively must be expressible as flags; search preferences may come from per
 
 ## Commands
 
+Root help summarizes the tool as `"Download Japanese subtitles from jimaku.cc."` and lists
+`search` before `download` (workflow order via `app.add_typer` registration order, which also sets
+shell-completion order). Both subcommands keep their options in a single flat "Options" panel
+ordered by relevance: required or command-specific options first, then everyday file-handling
+options with dependent modifiers paired directly beneath their parent (`--sync` then
+`--ffsubsync-args`), then less common selection tweaks.
+
 The root command and both subcommands accept `--help` / `-h`. The root command alone accepts
 `--version`, which prints `jimaku-cli <version>` and exits 0. It has no short form (`-V` is one
 shift key from `-v`) and is listed in the plain "Options" panel beside `--help`: "Global options"
@@ -39,14 +46,14 @@ already have a subtitle are left alone. Non-interactive and safe to re-run.
 
 | Flag | Behavior |
 |---|---|
-| `--id N` | jimaku entry ID (required) |
-| `--release PATTERN` | Repeatable; order is significant. Matched against the release group or streaming service in the remote filename, case-insensitively. Prefix with `re:` for a regex. Omit to accept anything. |
+| `--id N` | Jimaku entry ID (required). |
+| `--release PATTERN` | Repeatable in priority order. Matched case-insensitively against the parsed release group or streaming service in the remote filename (after NFKC normalization), or prefix with `'re:'` for a filename regex. Omit to accept any release. |
+| `--rename` / `-r` | Rename subtitles to match their video files. Off by default, which keeps the remote filename apart from lowercasing its extension. |
+| `--sync` / `-s` | Sync subtitle timing to the video with ffsubsync and ffsubsync's own quality gate. |
+| `--ffsubsync-args ARGS` | One quoted string of extra ffsubsync options, split with `shlex.split()` (never run by a shell) and appended after jimaku-cli's own video, input and output operands and its gate flag, so the user's options win. Ignored without `--sync`. Not validated: the user is responsible for what it contains. |
+| `--overwrite` | Overwrite existing output files instead of skipping them. |
 | `--prefer-format FORMAT` | Prefer `srt` by default within each release priority. Accepts `srt`, `ass`, `ssa`, `vtt`, and `sub`, case-insensitively. Other supported formats remain eligible; no conversion. |
-| `--all` / `--no-all` | Download every matching release, each to its own file. Off by default: only the best match is written. Later explicit boolean settings win. |
-| `--rename` / `-r` | Name the subtitle after its video file. Off by default, which keeps the remote filename apart from lowercasing its extension. |
-| `--overwrite` | Re-download episodes that already have subtitles. |
-| `--sync` / `-s` | Time-align the subtitle against the video, with ffsubsync and ffsubsync's own quality gate. |
-| `--ffsubsync-args ARGS` | One quoted string of extra ffsubsync options, split with `shlex.split()` (never run by a shell) and appended after Jimaku's own video, input and output operands and its gate flag, so the user's options win. Ignored without `--sync`. Not validated: the user is responsible for what it contains. |
+| `--all` / `--no-all` | Download every matching subtitle instead of only the best match, each to its own file. Off by default. Later explicit boolean settings win. |
 
 ### `jimaku search [DIRECTORY]`
 
@@ -78,10 +85,12 @@ episodes. Priority order is discovery order across prompts and mark order within
 Selecting multiple releases does not enable `--all` or require every release for every episode;
 the existing any-match fast-forward and download ranking remain unchanged.
 
-Entry selection is single-choice fzf; subtitle selection enables multi-choice. Type to fuzzy-filter,
-use Tab/Shift-Tab to mark releases, Enter to accept marks (or the highlighted item if none are marked),
-and Ctrl-C to cancel; Esc also cancels in the entry picker. In the entry picker only, Ctrl-R returns
-to `Search title:` for a new manual query, even when the local fuzzy filter has no matches. In every
+Entry selection is single-choice fzf; subtitle selection enables multi-choice. The entry picker
+header says `"Type to filter; Enter: select"` (not `"Type to search"`, so it does not clash with
+`"Ctrl-R: new search"`). Use Tab/Shift-Tab to mark releases, Enter to accept marks (or the
+highlighted item if none are marked), and Ctrl-C to cancel; Esc also cancels in the entry picker.
+In the entry picker only, Ctrl-R returns to `Search title:` for a new manual query, even when the
+local fuzzy filter has no matches. In every
 release picker, Esc returns to the entry picker with the same results and no new API search; the
 abandoned entry's releases and per-episode failures are discarded, and the next chosen entry's walk
 restarts from the first video. Use hidden numeric indices to map escaped labels back to original
@@ -117,16 +126,16 @@ normally only after an entry is selected. API/network errors instead exit nonzer
 Typer handles Ctrl-C and EOF. This routing applies to titles only: episode parsing still uses
 Anitopy with a GuessIt fallback, and named releases still use GuessIt's group/service fields.
 
-**`search` takes no `--release`; it produces one.** It does take the options that describe what to
-do with files once filtered — `--prefer-format`, `--all`, `--rename` / `-r`, `--overwrite`,
-`--sync` / `-s`, `--ffsubsync-args` — including their negative boolean forms. Only nondefault resolved preferences
-are recorded in the command: compare against the shared `DEFAULT_*` constants in `download.py`,
-emitting a positive or negative flag only when a boolean differs from its default. Currently this
-omits `srt` and false handling settings; a nonblank `--ffsubsync-args` string is emitted as given
-when sync is on, and omitted otherwise.
-Immediate execution still passes every resolved setting directly
-to `download`, including false values. Selecting a file chooses its release, not an exact file or
-extension; `--prefer-format` controls ranking within that release.
+**`search` takes no `--release`; it produces one.** It does take the shared handling options
+(`--rename` / `-r`, `--sync` / `-s`, `--ffsubsync-args`, `--overwrite`, `--prefer-format`, `--all`),
+including their negative boolean forms, in the same order and with the same help text as `download`.
+Only nondefault resolved preferences are recorded in the command: compare against the shared
+`DEFAULT_*` constants in `download.py`, emitting a positive or negative flag only when a boolean
+differs from its default. Currently this omits `srt` and false handling settings; a nonblank
+`--ffsubsync-args` string is emitted as given when sync is on, and omitted otherwise. Immediate
+execution still passes every resolved setting directly to `download`, including false values.
+Selecting a file chooses its release, not an exact file or extension; `--prefer-format` controls
+ranking within that release.
 
 Verbosity is not a handling option. `search` accepts the global flags: `--verbose` shows
 diagnostics during the search itself, `--quiet` leaves search's own prompts alone, and both reach
@@ -134,9 +143,9 @@ a `--download` run through the shared state. Neither is ever written into the em
 
 | Flag | Behavior |
 |---|---|
-| `--anime` / `--no-anime` / `--drama` | Restrict results to anime entries. On by default, because jimaku searches anime and live action separately; `--drama` is an alias for `--no-anime`. |
-| `--download` / `-d` | Print the command, then run the existing downloader with the selected entry, releases, and handling options. |
+| `--download` / `-d` | Print the command, then run the download with the selected entry, releases, and handling options. |
 | `--no-download` | Print the command without downloading. This is the default. |
+| `--anime` / `--no-anime` / `--drama` | Restrict results to anime entries. On by default, because Jimaku searches anime and live action separately; `--drama` is an alias for `--no-anime`. |
 
 **The emitted command is the payload, and it is the whole of stdout.** One formatted `jimaku
 download` invocation: the entry, the constructed release list, the pass-through options, absolute
@@ -147,7 +156,7 @@ Typer's echo can strip ANSI bytes on redirected stdout.
 To save and run the command only after successful setup:
 
 ```sh
-uv run jimaku search . --no-download > download-subtitles.sh && uv run sh download-subtitles.sh
+uv run jimaku search --no-download > download-subtitles.sh && uv run sh download-subtitles.sh
 ```
 
 An ordinary `search | sh` pipeline reports the consumer's status and can hide a setup failure.
@@ -165,9 +174,9 @@ how to set it and exits nonzero. No config file or other credential source is co
 there is no `config` command.
 
 Each search option declares its own native `typer.Option(envvar=...)`: `JIMAKU_SEARCH_DOWNLOAD`,
-`JIMAKU_SEARCH_ANIME`, `JIMAKU_SEARCH_PREFER_FORMAT`, `JIMAKU_SEARCH_ALL`,
-`JIMAKU_SEARCH_RENAME`, `JIMAKU_SEARCH_OVERWRITE`, `JIMAKU_SEARCH_SYNC`, and
-`JIMAKU_SEARCH_FFSUBSYNC_ARGS`. Typer reads values on each invocation. Explicit command-line options
+`JIMAKU_SEARCH_ANIME`, `JIMAKU_SEARCH_RENAME`, `JIMAKU_SEARCH_SYNC`,
+`JIMAKU_SEARCH_FFSUBSYNC_ARGS`, `JIMAKU_SEARCH_OVERWRITE`, `JIMAKU_SEARCH_PREFER_FORMAT`, and
+`JIMAKU_SEARCH_ALL`. Typer reads values on each invocation. Explicit command-line options
 take precedence over environment values, which take precedence over built-in defaults. Unset
 or empty variables use defaults. Native boolean and format conversion applies. The ffsubsync
 option string is forwarded unchanged, included in the generated command, and split only at
@@ -176,9 +185,11 @@ The directory remains a positional argument,
 and search constructs releases rather than accepting release preferences.
 
 Keep all parsing, validation, help, and completion native to Typer. There is no command subclass,
-custom environment parser, or private Click import. Invalid environment values exit 2 before
+custom environment parser, or private Click import. Keep Typer's default `show_envvar=True` on
+these options: `show_envvar=False` also strips the environment variable name from invalid-value
+error messages. Invalid environment values exit 2 before
 work, unless an explicit CLI value overrides them. Boolean values accept `true`/`1`/`yes`/`on`
-and `false`/`0`/`no`/`off`, case-insensitively. Use `env -u VARIABLE jimaku search .` to ignore
+and `false`/`0`/`no`/`off`, case-insensitively. Use `env -u VARIABLE jimaku search` to ignore
 one preference for an invocation.
 
 Download's built-in option defaults live as `DEFAULT_*` constants at the top of `download.py`;
@@ -218,11 +229,11 @@ the walk and nothing else.
 Numberless files need a defined position in that sort rather than an incidental one, because
 `search` reads the first item in the list to derive its search title and its first prompt.
 
-**Episodes are matched client-side, from one listing.** jimaku's `/api` is rate limited (25
+**Episodes are matched client-side, from one listing.** Jimaku's `/api` is rate limited (25
 requests per 60 s), so a run requests each entry's listing once (download also fetches the entry)
 and never uses the server's `?episode=` filter. `parser.Listing` reads each remote filename's
 episode range with Anitopy, falling back to GuessIt only when Anitopy finds none, after Unicode
-NFKC normalization — so it reads fullwidth names such as `＃01` that jimaku's raw `?episode=`
+NFKC normalization, so it reads fullwidth names such as `＃01` that Jimaku's raw `?episode=`
 filter does not. Files without an episode reach only numberless videos, and movie entries skip
 matching. The reading is still a best-effort guess from remote filenames.
 
@@ -248,12 +259,12 @@ the group first, then the streaming service. Keep exact identities such as `Amaz
 `Amazon Prime` distinct. Regex-only and unfiltered downloads skip release lookup unless
 `--rename` needs the provider.
 
-Absolute and per-season numbering meet through jimaku's anime-relations rules, applied as the
+Absolute and per-season numbering meet through Jimaku's anime-relations rules, applied as the
 server applies them: to each file's range, never to the video's number. A local `- 01` matches a
 remote file numbered `13` when a rule moves 13 to 1; a local `- 13` does not match a remote
 `S02E01`. Unlike the server, only rules that stay within the entry's own AniList ID apply. The
 relations document is cached as `anime-relations.json` in `typer.get_app_dir("jimaku-cli")` and
-revalidated by content hash on every run. When jimaku is unreachable the cached copy is used;
+revalidated by content hash on every run. When jimaku.cc is unreachable the cached copy is used;
 without one, the listing fails. A failed cache write never fails a run.
 
 **Release matching is a priority list, not a filter.** Patterns are tried in the order given and
@@ -265,16 +276,16 @@ release priority. With no release patterns, format, recency, and filename rank a
 subtitles. `--all` keeps nonpreferred formats too.
 
 **`search` and `download` must decide identically.** The wizard's fast-forward asks the same
-question `download` asks — does any file for this episode match the patterns so far — and the two
+question `download` asks (does any file for this episode match the patterns so far), and the two
 have to answer it the same way, or the emitted command won't reproduce the session. One matcher,
 used by both; episode matching is likewise shared through `parser.Listing`, and the entry-type
 rule through `video_episode`.
 
-**An unparseable release becomes a regex.** jimaku's dominant naming, the parenthesized
+**An unparseable release becomes a regex.** Jimaku's dominant naming, the parenthesized
 `(CR 1920x1080 x264 AAC)` form, doesn't reliably resolve to a release group or streaming service, so
 the wizard can't always name what the user just picked. When it can't, it synthesizes a `re:`
 pattern from the filename instead. Either way the recorded pattern must be one the matcher will
-match against the file it came from — otherwise the wizard re-prompts on every episode and the
+match against the file it came from. Otherwise, the wizard re-prompts on every episode and the
 emitted command downloads something other than what was chosen.
 
 The fallback also covers labels starting with the reserved `re:` prefix. For a series, use the
@@ -284,7 +295,7 @@ Adjacent numbers separated only by spaces or commas, including fullwidth forms, 
 ambiguous. Preserve season, codec, resolution and revision text. Movies, ranges and uncertain
 stems stay exact. Allow a different subtitle extension in every case.
 
-**Every request identifies the tool.** jimaku asks API clients for a descriptive `User-Agent`
+**Every request identifies the tool.** Jimaku asks API clients for a descriptive `User-Agent`
 and logs it beside each request's IP. `JimakuClient` sets
 `User-Agent: jimaku-cli/<version> (<repo URL>)` on its session, so `/api`, `/anime-relations`
 and file downloads all carry it and no call site sets a header. The version is read from package
@@ -304,21 +315,21 @@ nothing for a title that plainly exists is the symptom.
 stem, then the release, then the language. Media servers scan suffix tokens right-to-left and take
 the first that resolves as a language, so anything after the language tag breaks detection.
 Release labels must never be two-letter abbreviations that collide with a language code or a
-disposition flag — `cr` is a valid language code, and `hi`, `cc`, and `sdh` are hearing-impaired
+disposition flag: `cr` is a valid language code, and `hi`, `cc`, and `sdh` are hearing-impaired
 flags. A colliding label produces a silently mislabeled track.
 
 Use fullwidth slashes in the sidecar label so a normalized provider such as `My/Group`
 stays within one filename. Keep the normalized provider for release matching.
 
 **Skip-existing is by output path.** An episode is done if the file that would be written is
-already there. `--overwrite` forces a new download. A changed release label can give
-`--rename` a new path and trigger a download even when an older sidecar exists.
-`v2` re-releases are invisible to this check — accepted for now.
+already there. `--overwrite` overwrites existing output files instead of skipping them. A changed
+release label can give `--rename` a new path and trigger a download even when an older sidecar
+exists. `v2` re-releases are invisible to this check, which is accepted for now.
 
 **Downloads are atomic.** A run killed partway through must not leave a truncated subtitle behind,
 since a truncated file counts as an existing subtitle and would be skipped forever after. A
 post-processing rewrite is atomic on the same terms, and renames from a temporary unique to the call
-rather than to the file, so two runs over one directory cannot cross their outputs — a name long
+rather than to the file, so two runs over one directory cannot cross their outputs. A name long
 enough to be truncated to fit the filesystem otherwise loses exactly the tail that told it from its
 neighbour.
 
@@ -370,7 +381,7 @@ every row.
 
 | Outcome | Detail |
 |---|---|
-| `downloaded`, `skipped` | The remote filename as jimaku lists it |
+| `downloaded`, `skipped` | The remote filename as Jimaku lists it |
 | `synced` | `offset +1.204s, scale 1.000`; either part is omitted when ffsubsync does not report it |
 | `missing` | `no subtitles`, or `no subtitles match --release` when the entry has supported subtitles for the episode that no pattern matched |
 | `failed` | The reason, then the remote filename: `HTTP 503: <remote>`, `alignment failed (<class>): <remote>` |
@@ -439,12 +450,65 @@ nor squeezes out the spinner. Each argument in `working()` answers a trap measur
 [output redesign](docs/2026-11-28-output-redesign-design.md) (§4.6), and each
 has a test; do not drop one without reading it.
 
-**jimaku adds no color of its own.** Rows, the summary and `error:` lines are plain
+**jimaku-cli adds no color of its own.** Rows, the summary and `error:` lines are plain
 `print(..., file=sys.stderr)`. Color a library draws by itself is left alone: the transient
 line and Typer's help keep Rich's defaults, and the fzf pickers keep fzf's. No `rich_utils`
 style is overridden and no `--color` or `--no-color` is passed to fzf; a fixed palette ignores
 the terminal's theme. Rich and fzf both honour `NO_COLOR`. Control characters in human lines and
 log lines are escaped with `inline()`, because filenames and API labels are untrusted.
+
+## User-facing text and documentation
+
+**Naming conventions.** Use consistent names across CLI copy, `README.md`, `CLAUDE.md`, and
+`docs/`:
+
+- **Tool:** always `jimaku-cli` in prose, including at the start of a sentence. Never write
+  `Jimaku` or bare `jimaku` to refer to the CLI tool.
+- **Website and service:** always `Jimaku` or `jimaku.cc` in prose, never lowercase `jimaku`.
+- **Commands and executables:** code-format `` `jimaku` ``, `` `search` ``, `` `download` ``,
+  `` `jimaku search` ``, `` `jimaku download` ``, and `` `ffmpeg` ``.
+- **Third-party projects:** `uv`, `pipx`, `FFmpeg` (prose), `fzf`, `GuessIt`, `Anitopy`,
+  `ffsubsync`, `iterfzf`, `Typer`, `Rich`, and `Requests`.
+
+**Prose style.** Write plain, direct technical prose. Avoid promotional clichés, vague hedging,
+negative parallelisms, and filler. Do not use em dashes (`—`) in prose; use colons, semicolons,
+commas, or parentheses instead. Hard-wrap Markdown prose in `README.md` at roughly 80 to 85
+columns. Preserve intentional human-authored copy rather than normalizing it for style alone:
+`pyproject.toml`'s `description`, `cli.py`'s missing-API-key message, `state.py`'s `--quiet`
+help, and `download.py`'s shared `could not retrieve files for entry` error were reviewed and
+intentionally kept as written.
+
+**CLI `--help` text.** End command, argument, and option help descriptions with a trailing period,
+and use sentence case for Rich help panel titles (`"Global options"`). Do not put raw Markdown
+syntax (such as backticks) in terminal help strings; write `'re:'`, not `` `re:` ``. Avoid wording
+that triggers 80-column Rich/Typer word truncation (for example, long hyphenated adverbs or long
+quoted examples in option help). The positional `directory` argument help includes the action
+(`"Directory of video files to subtitle."`) and matches identically in `search` and `download`.
+All shared options (`--rename`, `--sync`, `--ffsubsync-args`, `--overwrite`, `--prefer-format`,
+`--all`) must keep identical wording and order across `download.py`, `search.py`, and `README.md`.
+
+**`README.md` conventions.** Organize the README from first run to reference (progressive
+disclosure): `Installation` (`uv` and `pipx` in separate code blocks linked to their official
+sites, with no PyPI link), `Quick start` (API key persistence in `~/.bashrc`/`~/.zshrc` and fish
+`set -Ux`, current-directory and explicit-path `search` examples, and cron reuse linking to
+`Scripts and cron`), `Usage` (`Interactive search`, `Downloading and matching`, `Options`,
+`Syncing`, `Output`), `Search environment variables`, `Scripts and cron`, `Development`,
+`Acknowledgements` (direct open-source dependencies only), and `License`.
+
+- Omit `.` in `jimaku search` examples targeting the current directory; keep explicit directory
+  paths in `jimaku download` examples, since `download` is normally run with the path emitted by
+  `search`. Use long flags in `Quick start` and introductory examples, and demonstrate bundled
+  short flags (`-rsd`) once in `Interactive search`.
+- Use realistic example values (`Netflix`, `NanakoRaws`, a `search`-generated regex such as
+  `'re:^Show\.S01E\d+\.[^.]+$'`, `Show - 01.netflix.ja.srt`, and `--reference-stream s:1`), not
+  placeholders such as `GroupA`/`GroupB` or `0:s:1`.
+- Show a realistic crontab in `Scripts and cron` (setting `JIMAKU_API_KEY` and `PATH` at the top,
+  with a pasted `jimaku download ... -q` command) rather than a shell-script redirect pipeline or
+  fish-specific warning.
+- Keep internal details and obsolete disclaimers out of `README.md`: no `User-Agent` header note,
+  no `DEFAULT_*` contributor note, no Typer implementation mentions, no `anime-relations` cache
+  path/revalidation details, no fzf keybinding table (the picker header displays its own keys),
+  and no leftover "configuration files are not read" text.
 
 ## Current state
 
@@ -455,29 +519,29 @@ release selection with Esc back to entries and Ctrl-X finish, and opt-in downloa
 transient line says that a sync is running, not how far along it is: there is no percentage and
 no progress callback.
 
-Jimaku adds one ffsubsync option, `--skip-sync-on-low-quality`, and chooses no ffsubsync option
+jimaku-cli adds one ffsubsync option, `--skip-sync-on-low-quality`, and chooses no ffsubsync option
 value. The gate's limits are ffsubsync's defaults: a score below 0, an offset over 30 s, or a
 framerate scale more than 0.1 from 1. The flag has no off form, so `--ffsubsync-args` cannot
-remove the gate. Jimaku passes no limit, so the limit options given there apply:
+remove the gate. jimaku-cli passes no limit, so the limit options given there apply:
 `--quality-max-offset-seconds` and `--max-framerate-deviation` change the limits, and
 `--min-score` can only raise the score limit, because a negative score fails with or without
 the gate. A rejected sync is ffsubsync returning
 `sync_was_successful` false, the path a negative score already took: `AlignError`, the download
-kept, a `failed` row, and under `-v` ffsubsync's own warning with the reason. Jimaku runs no
+kept, a `failed` row, and under `-v` ffsubsync's own warning with the reason. jimaku-cli runs no
 quality check of its own afterwards and has no score to check: `run()` returns only success, offset
 and scale.
 
 A wrong result inside ffsubsync's limits is still reported `synced`. A signs-only track taken
 as the reference produces one (Super Cub E01: scale 1.042, +12.3 s, a positive score). That is
 answered per series, with `--ffsubsync-args '--reference-stream s:1'` or
-`'--max-framerate-deviation 0.01'`, and not with a jimaku default: jimaku neither chooses the
-reference track nor tightens a limit.
+`'--max-framerate-deviation 0.01'`, and not with a jimaku-cli default: jimaku-cli neither chooses
+the reference track nor tightens a limit.
 
 `--ffsubsync-args` has no handling
 around it: an option ffsubsync's parser rejects prints usage and ends the batch with exit 2.
 `download --sync` exits 1 before fetching the entry when `ffmpeg` is not on `PATH`, unless the
 string contains `--ffmpeg-path`; the path given there is not checked. Print-only search needs no
-ffmpeg.
+FFmpeg.
 There is no `--dry-run`, no manual episode-number offset (absolute-vs-per-season numbering comes only from
 anime-relations), no format conversion, and no structured output. Authentication and search
 preferences are environment-only.

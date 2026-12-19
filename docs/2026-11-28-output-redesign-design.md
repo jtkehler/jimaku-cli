@@ -42,7 +42,7 @@ a probe run in this repository's virtualenv on 2026-11-28; the probes are listed
 - A network failure is reported in plain words, by its HTTP status or by its exception
   class, never by its message or the server's text. That closes known issue 7 and removes
   the need for key redaction.
-- Logging is one handler on the root logger, filtered to jimaku's three namespaces and
+- Logging is one handler on the root logger, filtered to jimaku-cli's three namespaces and
   muted unless `-v`. The three-logger swap and restore, the key redaction and the ffsubsync
   import guard are deleted. Log lines keep their control-character escaping.
 - No color is added to rows or the summary, as a compromise for less code. Color that a
@@ -144,7 +144,7 @@ header and the run exits 1 with no summary.
 
 **Decided.** A row is two spaces, the outcome padded to 10, a subject, and a detail.
 The subject is `E%02d`, or the video's filename when it has no episode number. For
-`downloaded` and `skipped` the detail is the remote filename exactly as jimaku lists it.
+`downloaded` and `skipped` the detail is the remote filename exactly as Jimaku lists it.
 
 **Why.**
 
@@ -159,11 +159,11 @@ The subject is `E%02d`, or the video's filename when it has no episode number. F
   between rows stays on the row, and a header may only carry what is the same for every row [3].
   clig.dev asks for the same thing: "a user should be able to pipe output to `grep` and it
   should do what they expect" [13].
-- Every row is one line that jimaku never wraps or truncates. clig.dev calls for a `--plain`
+- Every row is one line that jimaku-cli never wraps or truncates. clig.dev calls for a `--plain`
   mode only when human formatting breaks "one piece of data per line" [13], and the gh Primer
   truncates in a terminal but lists "No truncation" for piped output [15]. With one record per
   line there is one format for the terminal and for cron mail, and no second mode to build.
-- The remote filename is never ambiguous, and it is what you look for on jimaku when a
+- The remote filename is never ambiguous, and it is what you look for on Jimaku when a
   download looks wrong.
 
 **What is given up.** The local filename in default output. `-v` logs the destination
@@ -181,7 +181,7 @@ it because the mapping is fixed and the header names the directory.
 
 This is the tidiest picture and fits in 30 columns. It has three costs the WIP did not count:
 
-- `parse_release` often returns nothing. `CLAUDE.md` already records that jimaku's dominant
+- `parse_release` often returns nothing. `CLAUDE.md` already records that Jimaku's dominant
   `(CR 1920x1080 x264 AAC)` naming "doesn't reliably resolve to a release group or streaming
   service". Those rows need a fallback, and the only honest one is the filename, so the
   listing mixes short and long rows.
@@ -384,7 +384,7 @@ recommend `print()` or Rich over `typer.echo` [10].
 failure is findable without color. Dropping color removes the color table, `write_stderr`,
 both environment checks, and the test for them.
 
-**The rule is "add none", not "suppress all".** Jack's decision is that jimaku does not
+**The rule is "add none", not "suppress all".** Jack's decision is that jimaku-cli does not
 add color formatting of its own for now, and does not switch off what a library draws by
 default. The transient sync line (§4.6) therefore keeps Rich's default spinner color.
 Rich decides when to drop it. Measured with the §5 sketch: colors on an ordinary
@@ -490,7 +490,7 @@ is a `Text` in a `RenderableColumn`:
 - `no_wrap=True, overflow="ellipsis"` crops the label to one row and leaves the spinner
   its cell. Measured at 60 and 80 columns, and at 80 with a full-width Japanese filename:
   the label ended in `…` and the spinner stayed. A plain `Text` wrapped onto a second row,
-  and a `TextColumn` lost the spinner altogether. Rich measures the width, so jimaku does
+  and a `TextColumn` lost the spinner altogether. Rich measures the width, so jimaku-cli does
   no width arithmetic. A cropped label has one space before the spinner where an uncropped
   one has two.
 - `inline()` still applies. Rich's `Text` drops BEL but passes ESC through (measured), so
@@ -611,11 +611,11 @@ Why this shape:
   the one exception message that quotes it.
 - **Log lines stay escaped.** `_Escaped` keeps the half of today's formatter that runs
   every line of a record, traceback included, through `inline()`. An earlier draft dropped
-  the formatter and relied on `%r` in jimaku's own log calls. That cannot cover ffsubsync,
+  the formatter and relied on `%r` in jimaku-cli's own log calls. That cannot cover ffsubsync,
   which logs file paths with `%s`, or a traceback's last line, and a remote filename is
   untrusted. The subclass is four lines and no log call has to change.
 
-Under `-v`, a failed alignment shows both ffsubsync's own `ERROR` traceback and jimaku's
+Under `-v`, a failed alignment shows both ffsubsync's own `ERROR` traceback and jimaku-cli's
 `failed` row. The duplication is confined to diagnostics and is accepted.
 
 ## 5. Code shape
@@ -758,7 +758,7 @@ into `ctx.obj` is native Typer and needs no command subclass [11].
 | Sanitize URLs out of exception text | Known issue 7 records that both attempted sanitizers failed |
 | Fix-it hints appended to every error line (WIP §5.5) | Needs hint text for each error. The references split: clig.dev for [13], rustc's guide against [5] |
 | Symbols (`✓`, `✗`, `-`) in place of outcome words | The gh Primer uses them with color "to enhance meaning, not to communicate meaning" [15]. Without color the word has to be there anyway, and a word greps better |
-| A different format when stderr is not a TTY | gh does this for stdout data meant for `cut` [15]. jimaku's rows are status read by a person in both places, and one format is less code. The transient sync line is the one exception, and it leaves nothing behind |
+| A different format when stderr is not a TTY | gh does this for stdout data meant for `cut` [15]. jimaku-cli's rows are status read by a person in both places, and one format is less code. The transient sync line is the one exception, and it leaves nothing behind |
 | No progress display during `--sync` (the first version of §4.6) | The least code, but every alignment is a silent pause. Jack revised it |
 | ffsubsync's own tqdm bar, erased with `TQDM_LEAVE=` | Needs an environment change before tqdm is first imported (measured: tqdm reads `TQDM_*` at import, and only the empty string yields `leave=False`). The bar draws at column 0 in tqdm's layout, counts seconds of audio as iterations, and is absent while probing |
 | A bar and a percentage fed by ffsubsync's `progress_handler`, on a line with no subject (the second version of §4.6) | Implemented on 2026-11-28 and replaced the next day at Jack's direction. It costs an `on_progress` parameter and a forwarder in `sync_subtitle`, about seven lines. The percentage covers audio decoding only and is absent when ffsubsync syncs against an embedded subtitle stream |
@@ -780,7 +780,7 @@ output for humans is usually OK" [13], and nothing parses this output.
   `no subtitles match --release`.
 - The summary omits zero counts and includes hidden outcomes once anything was shown.
 - Alignment prints no start line. Quiet and default show the same `synced` row.
-- jimaku adds no color of its own; rows and the summary are plain text. Rich's default
+- jimaku-cli adds no color of its own; rows and the summary are plain text. Rich's default
   colors on the transient sync line are kept, and Rich honours `NO_COLOR`. The paragraph on
   hand-rolled `NO_COLOR` and `TERM=dumb` checks is removed.
 - ffsubsync's own progress bar is never shown. A default run on an interactive terminal
@@ -839,7 +839,7 @@ Two things clig.dev raises are outside this design and are noted only so they ar
   wider than the terminal: every frame is one cropped row that ends in a spinner, with
   the filename's text as written and the escape sequence escaped. The rows are not cropped.
 - `search --download > out.sh` with `--sync` on a PTY: `out.sh` still holds only the command.
-- After any run, including one that ends in a usage error, root has no jimaku handler and
+- After any run, including one that ends in a usage error, root has no jimaku-cli handler and
   the three namespaces are back at `NOTSET`.
 - `search --download > out.sh`: `out.sh` holds only the command.
 
@@ -942,7 +942,7 @@ minimal code over hardening in this first pass.
 | Header for run-wide context, short rows beneath | Supported by the gh Primer's headers [14] and consistent with Heroku's rule [3] |
 | clig.dev: group similar lines "under a single explanatory header" | The quote is real but is about "multiple errors of the same type", in the Errors section [13]. It does not argue for the row layout |
 | `failed` rows with a filename continuation line | Weakens grep, which the same guide warns against [3]; replaced by a single row |
-| Release name as the row detail | Not viable alone: `parse_release` is unreliable on jimaku's dominant naming (§4.1) |
+| Release name as the row detail | Not viable alone: `parse_release` is unreliable on Jimaku's dominant naming (§4.1) |
 | `error: <what>; <what to do>` | Sources disagree: clig.dev for [13], rustc against [5]. Adopted only where the wording is free (§4.3, §4.4) |
 | "No level labels unless verbose"; "most important information last"; `-q` | Confirmed by reading clig.dev [13] |
 | Status on stderr for action commands | Confirmed [2][3] |

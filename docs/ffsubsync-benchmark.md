@@ -4,7 +4,7 @@
 * **Date:** 2026-12-03
 * **Status:** evidence for the brainstorm on reworking the ffsubsync integration. Not a design.
 * **Outcome (2026-12-04):** `--sync` now turns on ffsubsync's quality gate with ffsubsync's
-  own limits. jimaku chooses no other ffsubsync option. Choosing the reference track was
+  own limits. jimaku-cli chooses no other ffsubsync option. Choosing the reference track was
   looked at and not adopted. Both are recorded in the last two sections before "Where the
   data was".
 
@@ -48,7 +48,7 @@ on the same reference. "Much worse" means a drop of 15 points or more.
 
 ## Findings
 
-### 1. What jimaku does today
+### 1. What jimaku-cli does today
 
 With no options, on the 49 real files:
 
@@ -57,7 +57,7 @@ With no options, on the 49 real files:
   E01 and E12 were scaled by 0.96 and shifted −51 s and +54 s, against the audio; the
   correct change is +74.5 s with no scaling (finding 7).
 - **5 files are rejected by ffsubsync itself** (negative score): Super Cub E05 and E09 and
-  the three Tsuredure Children episodes. jimaku reports these as failed and keeps the
+  the three Tsuredure Children episodes. jimaku-cli reports these as failed and keeps the
   download, which was already in sync.
 - **18 files have a better result available** by 5 points or more. None is reached. Ten
   are Dragon Ball episodes and five are Daily Lives of High School Boys files; both series
@@ -130,7 +130,7 @@ ffsubsync changed the framerate scale in 19 single-offset runs.
   unusable (Super Cub ×3, Tsuredure ×3, Lovely Complex ×2).
 - **A tight quality gate separates the two.** `--skip-sync-on-low-quality
   --max-framerate-deviation 0.01` rejected exactly those 8 runs and no other. A rejected
-  run leaves the subtitle as downloaded, and jimaku would report it as failed.
+  run leaves the subtitle as downloaded, and jimaku-cli would report it as failed.
 - **With the split search on, the scale can change again after the gate.** On one control
   (Dragon Ball E100, already in sync) the split search chose a different scale and lost 35
   points. `--no-fix-framerate` prevents that. At penalty 15 with max offset 20 it did not hurt
@@ -293,7 +293,7 @@ framerate search off by default.
 
 ## The quality gate that was adopted (2026-12-04)
 
-jimaku passes `--skip-sync-on-low-quality` and no limit. ffsubsync's defaults apply: a result
+jimaku-cli passes `--skip-sync-on-low-quality` and no limit. ffsubsync's defaults apply: a result
 is rejected when its score is below 0, its offset is over 30 s, or its scale is more than 0.1
 from 1. A user's `--ffsubsync-args` come after the flag and win. A rejected sync keeps the
 download and is reported as `failed`, the same as a negative score was before.
@@ -304,7 +304,7 @@ with no options (all inputs, all references). 8 are the wrong results of finding
 
 | The 8 wrong results | Runs | With ffsubsync's limits |
 |---|---|---|
-| Negative score | 5: Super Cub E05 and E09, Tsuredure Children ×3 | Rejected. jimaku discarded these before the gate too. |
+| Negative score | 5: Super Cub E05 and E09, Tsuredure Children ×3 | Rejected. jimaku-cli discarded these before the gate too. |
 | Positive score, offset over 30 s | 2: Lovely Complex E01 and E12 | Rejected. This is the change. |
 | Positive score, offset under 30 s | 1: Super Cub E01 (score 54,697, scale 1.042, +12.33 s) | Accepted. |
 
@@ -316,13 +316,13 @@ On the eight files of finding 7:
 | Kept as downloaded and reported `failed` | 5 | 7 |
 
 - **A scale limit of 0.01 catches all 8** and none of the 142. The 11 runs among the 142 that
-  change the scale use 0.999 or 1.001. jimaku does not set this limit: it is a value jimaku
+  change the scale use 0.999 or 1.001. jimaku-cli does not set this limit: it is a value jimaku-cli
   would have to choose, and it rejects a real 4% correction. A user sets it per series with
   `--ffsubsync-args '--max-framerate-deviation 0.01'`.
 - **A score threshold cannot separate them.** The three wrong results with a positive score
   scored 13,017 to 54,697. The other 142 scored 5,140 to 145,818.
 - **ffsubsync returns no score.** `run()` returns `sync_was_successful`, `offset_seconds` and
-  `framerate_scale_factor`. The score is only a log line, so jimaku has nothing to check after
+  `framerate_scale_factor`. The score is only a log line, so jimaku-cli has nothing to check after
   the run.
 
 **What other wrappers do** (read on 2026-12-04):
@@ -337,7 +337,7 @@ On the eight files of finding 7:
 3 of 4 turn the gate on. None ships a scale limit other than 0.1, and none runs its own check
 after ffsubsync. ffsubsync's documentation recommends the gate for bulk syncing.
 
-**Checked on real files through jimaku's `sync_subtitle`** (copies of the sidecars, library
+**Checked on real files through jimaku-cli's `sync_subtitle`** (copies of the sidecars, library
 videos read only):
 
 | File | `--ffsubsync-args` | Result |
@@ -351,7 +351,7 @@ videos read only):
 
 ## Reference track selection (looked at on 2026-12-04, not adopted)
 
-jimaku could look at each video with ffprobe and name the reference stream for ffsubsync. It
+jimaku-cli could look at each video with ffprobe and name the reference stream for ffsubsync. It
 would fix six of the eight files of finding 7. It was planned and then left out, because none
 of six other tools does it (below). `--sync` keeps ffsubsync's own choice, and a user names a
 stream per series with `--ffsubsync-args '--reference-stream s:N'`. This section keeps what
