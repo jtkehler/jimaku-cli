@@ -62,7 +62,7 @@ def child_main(behaviour: str, arguments: list[str]) -> None:
             self.api_key: str = api_key
 
         def search_entries(self, query: str, *, anime: bool) -> list[Entry]:
-            return [self.get_entry(42)]
+            return [self.get_entry(42)] if anime else []
 
         def get_entry(self, entry_id: int) -> Entry:
             return Entry(

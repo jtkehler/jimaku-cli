@@ -65,17 +65,17 @@ A session:
 
 1. Sort the directory's videos by episode number, with numberless videos last and filenames
    breaking ties.
-2. Search entries using the first video's parsed title; prompt to choose an entry or press Ctrl-R
-   to search again with a manual query.
+2. Search anime and live action entries using the first video's parsed title; prompt to choose an
+   entry or press Ctrl-R to browse the full catalog.
 3. Fetch the chosen entry's listing once, list that episode's files, and use fzf to choose one or
    more, marking in priority order.
 4. Record the chosen files' releases in mark order, deduplicating patterns without reordering and
    falling back to a regex synthesized from the filename when the release can't be parsed.
 5. Advance through the remaining episodes, testing each against the patterns so far. At the first
    episode where nothing matches, prompt again and append the chosen releases as the next priorities.
-   Continue to the end of the directory, or stop early with Ctrl-X in a release prompt shown after
-   at least one release is recorded; rows marked in that prompt are ignored, and download reports
-   any episode still missing.
+   Continue to the end of the directory, or stop early with Ctrl-X; rows marked in that prompt are
+   ignored, and download reports any episode still missing. Ctrl-X at the first prompt records no
+   release, so the command omits `--release` and accepts any.
 6. Emit the `jimaku download` command: the entry ID, the accumulated release list in priority
    order, and the effective handling options. With `--download`, then call the existing downloader
    directly with those values; do not execute the emitted shell string.
@@ -85,19 +85,20 @@ episodes. Priority order is discovery order across prompts and mark order within
 Selecting multiple releases does not enable `--all` or require every release for every episode;
 the existing any-match fast-forward and download ranking remain unchanged.
 
-Entry selection is single-choice fzf; subtitle selection enables multi-choice. The entry picker
-header says `"Type to filter; Enter: select"` (not `"Type to search"`, so it does not clash with
-`"Ctrl-R: new search"`). Use Tab/Shift-Tab to mark releases, Enter to accept marks (or the
-highlighted item if none are marked), and Ctrl-C to cancel; Esc also cancels in the entry picker.
-In the entry picker only, Ctrl-R returns to `Search title:` for a new manual query, even when the
-local fuzzy filter has no matches. In every
-release picker, Esc returns to the entry picker with the same results and no new API search; the
-abandoned entry's releases and per-episode failures are discarded, and the next chosen entry's walk
-restarts from the first video. Use hidden numeric indices to map escaped labels back to original
-objects, not label equality or filename parsing. The shared `choose()` helper maps extra fzf keys to
-header hints and returns the key pressed (empty for Enter) with those indices in mark order; an extra
-key returns no indices. Search needs an interactive terminal, but stdout can be redirected to save
-the command; `download` remains the unattended interface.
+Entry selection is single-choice fzf; subtitle selection enables multi-choice. The picker header
+gives context (`Results for …`, `All entries`, `E01 - Ao Haru Ride`) and the footer lists the keys.
+Entry rows end in a dimmed `(anime movie) (2132)` to tell same-name adaptations apart. Use
+Tab/Shift-Tab to mark releases, Enter to accept marks (or the highlighted item if none are marked),
+and Ctrl-C to cancel; Esc also cancels in the entry picker. In title results only, Ctrl-R opens the
+full catalog, even when the local fuzzy filter has no matches. In a release picker, Esc undoes the
+previous accepted prompt, restoring the releases and per-episode failures recorded before it. At the
+first release prompt, Esc returns to the entry picker with the same results and filter and no new API
+search; the next chosen entry's walk restarts from the first video. Use fzf's row numbers
+(`--accept-nth={n}`) to map escaped labels back to original objects, not label equality or filename
+parsing. The shared `choose()` helper returns the extra key pressed (empty for Enter), those indices
+in mark order and the filter text; an extra key returns no indices. Search needs an interactive
+terminal, but stdout can be redirected to save the command; `download` remains the unattended
+interface.
 
 `iterfzf` supplies its bundled fzf executable. Invoke it with `subprocess.run`, UTF-8 input,
 captured stdout, and inherited stderr so the UI stays out of the command payload. The iterfzf
@@ -113,18 +114,13 @@ filter has no matches), cancellation, an empty selection, or a nonzero fzf exit 
 Executable launch errors go through `log_error`. No failed selection emits a command or starts
 a download.
 
-**Title search tries GuessIt first for every genre.** `parse_titles` returns a fresh list of
-distinct, nonblank titles. Try Anitopy's title if GuessIt has no usable title or the first
-query returns no entries. When automatic titles run out, prompt for a `Search title:` and
-repeat manual searches until there are results or the user cancels. `--anime`, `--no-anime`
-and `--drama` set the API filter for every query. The first nonempty result list goes to
-single-choice fzf entry selection. Ctrl-R skips any remaining automatic title and prompts
-for a manual query immediately. It can be used again on subsequent results.
+**Title search uses only GuessIt's title.** Jimaku searches anime and live action separately, so
+`fetch_entries` queries both and interleaves the results, anime first. An empty query loads the full
+catalog, sorted by name: when GuessIt finds no title, when neither search matches, or on Ctrl-R.
 
-An empty search is recoverable, so the query loop continues after reporting it. The loop exits
-normally only after an entry is selected. API/network errors instead exit nonzero immediately;
-Typer handles Ctrl-C and EOF. This routing applies to titles only: episode parsing still uses
-Anitopy with a GuessIt fallback, and named releases still use GuessIt's group/service fields.
+API/network errors and an empty catalog exit nonzero immediately; Typer handles Ctrl-C. This routing
+applies to titles only: episode parsing still uses Anitopy with a GuessIt fallback, and named
+releases still use GuessIt's group/service fields.
 
 **`search` takes no `--release`; it produces one.** It does take the shared handling options
 (`--rename` / `-r`, `--sync` / `-s`, `--ffsubsync-args`, `--overwrite`, `--prefer-format`, `--all`),
@@ -145,13 +141,13 @@ a `--download` run through the shared state. Neither is ever written into the em
 |---|---|
 | `--download` / `-d` | Print the command, then run the download with the selected entry, releases, and handling options. |
 | `--no-download` | Print the command without downloading. This is the default. |
-| `--anime` / `--no-anime` / `--drama` | Restrict results to anime entries. On by default, because Jimaku searches anime and live action separately; `--drama` is an alias for `--no-anime`. |
 
 **The emitted command is the payload, and it is the whole of stdout.** One formatted `jimaku
 download` invocation: the entry, the constructed release list, the pass-through options, absolute
-paths, correct POSIX shell quoting. Prompts, input echoes, entry lists, progress, and download
-output belong on stderr. Preserve literal argument data in the payload with `sys.stdout.write`;
-Typer's echo can strip ANSI bytes on redirected stdout.
+paths, correct POSIX shell quoting. Prompts, entry lists, progress, and download output belong on
+stderr. Preserve literal argument data in the payload with `sys.stdout.write`; Typer's echo can
+strip ANSI bytes on redirected stdout. A successful search prints no status lines; `--verbose`
+logs each video prompted for or skipped for lack of subtitles.
 
 To save and run the command only after successful setup:
 
@@ -163,7 +159,8 @@ An ordinary `search | sh` pipeline reports the consumer's status and can hide a 
 Do not replay or pipe a command emitted with `--download` unless a second download pass is intended.
 Failed or cancelled setup emits no command and starts no download. With `--download`, the command
 is emitted before downloading begins, and download failures propagate a nonzero exit.
-Missing subtitles are reported and skipped, but setup with no usable releases exits nonzero.
+Videos without subtitles are skipped silently, but setup where no video has any exits nonzero.
+Unreadable episode numbers are reported when the walk ends, and also exit nonzero.
 
 ## Authentication and search preferences
 
@@ -174,8 +171,8 @@ how to set it and exits nonzero. No config file or other credential source is co
 there is no `config` command.
 
 Each search option declares its own native `typer.Option(envvar=...)`: `JIMAKU_SEARCH_DOWNLOAD`,
-`JIMAKU_SEARCH_ANIME`, `JIMAKU_SEARCH_RENAME`, `JIMAKU_SEARCH_SYNC`,
-`JIMAKU_SEARCH_FFSUBSYNC_ARGS`, `JIMAKU_SEARCH_OVERWRITE`, `JIMAKU_SEARCH_PREFER_FORMAT`, and
+`JIMAKU_SEARCH_RENAME`, `JIMAKU_SEARCH_SYNC`, `JIMAKU_SEARCH_FFSUBSYNC_ARGS`,
+`JIMAKU_SEARCH_OVERWRITE`, `JIMAKU_SEARCH_PREFER_FORMAT`, and
 `JIMAKU_SEARCH_ALL`. Typer reads values on each invocation. Explicit command-line options
 take precedence over environment values, which take precedence over built-in defaults. Unset
 or empty variables use defaults. Native boolean and format conversion applies. The ffsubsync
@@ -196,8 +193,8 @@ Download's built-in option defaults live as `DEFAULT_*` constants at the top of 
 verbosity is global and has none.
 Search imports the shared handling defaults; command emission compares resolved
 values against those same constants, including emitting negative flags for false overrides of
-true defaults. The matcher's format default uses the same constant. Search-only defaults remain
-anime and print-only. Download defaults currently prefer `srt` with all handling booleans false.
+true defaults. The matcher's format default uses the same constant. Search defaults to
+print-only. Download defaults currently prefer `srt` with all handling booleans false.
 
 Download reads neither search preferences nor config files: its built-in defaults and explicit
 arguments are the entire handling contract. A generated command captures nondefault resolved
@@ -307,10 +304,6 @@ tokens.
 **Not every file under an entry is a subtitle.** Entries also carry ZIP archives and stray
 uploads. Candidates are restricted by extension.
 
-**The anime filter is applied before anything else.** An entry flagged live action is invisible to
-a search left at the default, including one being looked up directly. A search that returns
-nothing for a title that plainly exists is the symptom.
-
 **Output naming: the language tag goes last.** When `--rename` is on, a sidecar is the video's
 stem, then the release, then the language. Media servers scan suffix tokens right-to-left and take
 the first that resolves as a language, so anything after the language tag breaks detection.
@@ -392,8 +385,7 @@ and is printed only if the header was. Counts describe operations: a saved subti
 alignment counts as one `downloaded` and one `failed`.
 Any failed operation exits nonzero; skipped/missing files alone exit zero.
 For download, `error:` reports a fatal command error and a `failed` row a per-file failure.
-Search also uses `log_error` for recoverable parse/search misses; printing that diagnostic alone
-does not exit.
+Search uses `log_error` only when setup fails; a title with no matches opens the catalog silently.
 
 **Failure text never repeats a network message.** A `requests` exception's message can hold the
 request path and query, and `InvalidHeader` quotes a malformed API key, so `describe()` in
@@ -450,7 +442,8 @@ nor squeezes out the spinner. Each argument in `working()` answers a trap measur
 [output redesign](docs/2026-11-28-output-redesign-design.md) (§4.6), and each
 has a test; do not drop one without reading it.
 
-**jimaku-cli adds no color of its own.** Rows, the summary and `error:` lines are plain
+**jimaku-cli adds no color of its own.** The entry picker only dims each category and ID.
+Rows, the summary and `error:` lines are plain
 `print(..., file=sys.stderr)`. Color a library draws by itself is left alone: the transient
 line and Typer's help keep Rich's defaults, and the fzf pickers keep fzf's. No `rich_utils`
 style is overridden and no `--color` or `--no-color` is passed to fzf; a fixed palette ignores
@@ -507,13 +500,13 @@ sites, with no PyPI link), `Quick start` (API key persistence in `~/.bashrc`/`~/
   fish-specific warning.
 - Keep internal details and obsolete disclaimers out of `README.md`: no `User-Agent` header note,
   no `DEFAULT_*` contributor note, no Typer implementation mentions, no `anime-relations` cache
-  path/revalidation details, no fzf keybinding table (the picker header displays its own keys),
+  path/revalidation details, no fzf keybinding table (the picker footer displays its own keys),
   and no leftover "configuration files are not read" text.
 
 ## Current state
 
-`search` implements the wizard above, including alternate title queries, manual search input,
-release selection with Esc back to entries and Ctrl-X finish, and opt-in download execution.
+`search` implements the wizard above, including the full catalog, release selection with Esc
+back and Ctrl-X finish, and opt-in download execution.
 
 `--sync` runs ffsubsync over the subtitle that just downloaded, replacing it in place. The
 transient line says that a sync is running, not how far along it is: there is no percentage and
@@ -566,17 +559,15 @@ Basedpyright checks types, not formatting. Report errors and warnings separately
 diagnostics against the baseline rather than changing unrelated code to silence them.
 
 Use `src/jimaku_cli/download.py` as the style reference: commands before helpers, multiline
-`Annotated` options, and useful explicit types. Keep public Typer prompts for free-text input and a
-small query loop; use the shared fzf helper for entry/release selection rather than a UI framework.
-Send custom diagnostics through `log_error`, ordinary status/choices to stderr, and
-keep prompt input echoes off stdout. Prioritize simple, readable code over exhaustive filename
-edge-case handling. Test manual retries with real CLI input and fzf with a real PTY, including
-Japanese filtering, multi-selection order, escaped-label collisions, large selections exceeding pipe
-capacity, cancellation, Esc back and Ctrl-X finish, and redirected-stdout payload isolation. Test
-the transient sync line with a real PTY and a real pipe too: a test runner's captured stderr is
-never a terminal, so it cannot show a frame that leaked. Keep
-PTY waits bounded and clean up child processes on failure. Distinguish fixture-based API tests from
-live metadata checks.
+`Annotated` options, and useful explicit types. Use the shared fzf helper for
+entry/release selection rather than a UI framework. Send custom diagnostics through `log_error`.
+Prioritize simple, readable code over exhaustive filename edge-case handling. Test fzf with a real
+PTY, including Japanese filtering, catalog navigation, multi-selection order, escaped-label
+collisions, large selections exceeding pipe capacity, cancellation, Esc back and Ctrl-X
+finish, and redirected-stdout payload isolation. Test the transient sync line with a real PTY and a
+real pipe too: a test runner's captured stderr is never a terminal, so it cannot show a frame that
+leaked. Keep PTY waits bounded and clean up child processes on failure. Distinguish
+fixture-based API tests from live metadata checks.
 
 Manage dependencies with `uv add`/`uv remove`, keep `uv.lock` synchronized, and check it with
 `uv lock --check`. Retain `iterfzf` for its executable and `ffsubsync` for lazy-loaded alignment,

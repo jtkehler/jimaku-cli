@@ -130,11 +130,10 @@ def _guessit(normalized: str, movie: bool) -> Mapping[str, object]:
     return dict(guessit.guessit(normalized, options))
 
 
-def parse_titles(filename: str) -> list[str]:
-    """Distinct search queries in priority order, fresh for each search."""
-    name = normalize(filename)
-    titles = (_guessit(name, False).get("title"), _anitopy(name).get("anime_title"))
-    return list(dict.fromkeys(t for t in titles if isinstance(t, str) and t.strip()))
+def parse_title(filename: str) -> str | None:
+    """Search query parsed by GuessIt, or None when unusable."""
+    title = _guessit(normalize(filename), False).get("title")
+    return title if isinstance(title, str) and title.strip() else None
 
 
 def parse_episode(filename: str) -> int | None:
