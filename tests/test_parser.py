@@ -14,7 +14,7 @@ from jimaku_cli.parser import (
     parse_episode,
     parse_episode_range,
     parse_release,
-    parse_titles,
+    parse_title,
     video_episode,
 )
 
@@ -228,10 +228,8 @@ def test_parsers_share_normalized_results_across_fields_and_entry_changes(
     assert parse_episode(raw) == 1
     assert parse_episode_range(normalized) == (1, 1)
     assert guessed == []
-    queries = parse_titles(raw)
-    assert queries == ["Primary", "Alternate"]
-    queries.clear()
-    assert parse_titles(normalized) == ["Primary", "Alternate"]
+    assert parse_title(raw) == "Primary"
+    assert parse_title(normalized) == "Primary"
     assert parse_release(normalized, movie=False) == "Series"
     assert parse_release(raw, movie=True) == "Movie"
     assert parse_release(raw, movie=False) == "Series"
@@ -246,24 +244,29 @@ def test_parsers_share_normalized_results_across_fields_and_entry_changes(
 
 @pytest.mark.usefixtures("fresh_parsers")
 @pytest.mark.parametrize("unusable", [None, "", "   ", ["Show"]])
-def test_titles_ignore_unusable_values(
+def test_title_ignores_unusable_values(
     monkeypatch: pytest.MonkeyPatch, unusable: object
 ) -> None:
-    def anitopy(_name: str) -> dict[str, object]:
-        return {"anime_title": unusable}
+    def guessit(_name: str, _options: dict[str, object]) -> dict[str, object]:
+        return {"title": unusable}
 
-    monkeypatch.setattr("jimaku_cli.parser.anitopy.parse", anitopy)
-    assert parse_titles("Show - 01.mkv") == ["Show"]
-    assert parse_titles("S01E01.mkv") == []
+    monkeypatch.setattr("jimaku_cli.parser.guessit.guessit", guessit)
+    assert parse_title("Show - 01.mkv") is None
 
 
-def test_titles_keep_one_copy_of_a_shared_title() -> None:
-    assert parse_titles("Show US - 02.mkv") == ["Show US"]
+def test_title_uses_only_guessit(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unexpected(name: str) -> None:
+        pytest.fail(f"Anitopy called for title of {name}")
+
+    monkeypatch.setattr(parser, "_anitopy", unexpected)
+    assert parse_title("Ｓｈｏｗ ＵＳ - ０２.mkv") == "Show US"
+    assert parse_title("[HYSUB][Hidan no Aria][01][JP].mkv") is None
+    assert parse_title("S01E01.mkv") is None
 
 
 def test_hi_in_a_title_preserves_the_title_and_release() -> None:
     stem = "[CoalGuys] Ano Hi Mita Hana no Namae - 01"
-    assert parse_titles(f"{stem}.mkv") == ["Ano Hi Mita Hana no Namae"]
+    assert parse_title(f"{stem}.mkv") == "Ano Hi Mita Hana no Namae"
     assert parse_release(f"{stem}.ass", movie=False) == "CoalGuys"
 
 
@@ -305,23 +308,23 @@ def test_remote_episode_ranges(filename: str, expected: tuple[int, int] | None) 
 
 
 @pytest.mark.parametrize(
-    "stem, episode, titles",
+    "stem, episode, title",
     [
-        ("Show Ep", None, ["Show Ep"]),
-        ("Show - Episode", None, ["Show"]),
-        ("Show Vol", None, ["Show Vol"]),
-        ("[Group] Show Ep", None, ["Show Ep"]),
-        ("Rozen_Maiden_(2013)_004", 4, ["Rozen Maiden"]),
+        ("Show Ep", None, "Show Ep"),
+        ("Show - Episode", None, "Show"),
+        ("Show Vol", None, "Show Vol"),
+        ("[Group] Show Ep", None, "Show Ep"),
+        ("Rozen_Maiden_(2013)_004", 4, "Rozen Maiden"),
     ],
 )
 def test_guessit_alone_reads_a_name_anitopy_raises_on(
-    stem: str, episode: int | None, titles: list[str]
+    stem: str, episode: int | None, title: str
 ) -> None:
     span = None if episode is None else (episode, episode)
 
     assert video_episode(f"{stem}.mkv", movie=False) == episode
     assert parse_episode_range(f"{stem}.srt") == span
-    assert parse_titles(f"{stem}.mkv") == titles
+    assert parse_title(f"{stem}.mkv") == title
 
 
 def test_a_remote_name_anitopy_raises_on_does_not_fail_the_listing() -> None:

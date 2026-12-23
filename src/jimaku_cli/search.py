@@ -1,11 +1,12 @@
 """Interactive setup; stdout contains only the resulting download command."""
 
+import logging
 import os
 import re
 import shlex
 import subprocess
 import sys
-from contextlib import redirect_stdout
+from itertools import zip_longest
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -30,11 +31,12 @@ from .parser import (
     parse_episode,
     parse_episode_range,
     parse_release,
-    parse_titles,
+    parse_title,
     video_episode,
 )
 from .state import Quiet, State, Verbose
 
+logger = logging.getLogger(__name__)
 app = typer.Typer()
 
 # Capture only the episode digits, keeping season prefixes and revisions literal.
@@ -66,16 +68,6 @@ def search(
             help="Run the download after printing the command.",
         ),
     ] = False,
-    anime: Annotated[
-        bool,
-        typer.Option(
-            "--anime/--no-anime",
-            # Leading space attaches --drama as a secondary (false) flag.
-            " /--drama",
-            envvar="JIMAKU_SEARCH_ANIME",
-            help="Search anime entries; --no-anime or --drama searches live action.",
-        ),
-    ] = True,
     rename: Annotated[
         bool,
         typer.Option(
@@ -149,29 +141,22 @@ def search(
     videos.sort(
         key=lambda path: ((ep := parse_episode(path.name)) is None, ep or 0, path.name)
     )
-    first = videos[0]
-    queries = parse_titles(first.name)
-    if not queries:
-        log_error(f"could not determine a title from {first.name}")
-    entries = find_entries(client, queries, anime=anime)
+    query = parse_title(videos[0].name) or ""
+    entries = fetch_entries(client, query)
+    if not entries:
+        query, entries = "", fetch_entries(client, "")
+    entry_filter = ""
     while True:
-        key, selected = choose(
-            "Entry",
-            [f"{entry.name} (ID {entry.id})" for entry in entries],
-            keys={"ctrl-r": "Ctrl-R: new search"},
-        )
-        if key == "ctrl-r":
-            # A manual search skips any remaining automatic title.
-            entries = find_entries(client, [], anime=anime)
+        entry, entry_filter = choose_entry(entries, query, entry_filter=entry_filter)
+        if entry is None:  # Ctrl-R
+            query, entries = "", fetch_entries(client, "")
             continue
-        [entry_index] = selected
-        entry = entries[entry_index]
         try:
             listing = Listing.fetch(client, entry)
         except TRANSFER_ERRORS as exc:
             log_error(f"could not retrieve files for entry {entry.id}: {describe(exc)}")
             raise typer.Exit(1) from exc
-        releases = choose_releases(listing, videos, prefer_format)
+        releases = choose_releases(listing, videos, prefer_format, title=entry.name)
         if releases is not None:
             break
 
@@ -207,47 +192,82 @@ def search(
         )
 
 
-def find_entries(
-    client: JimakuClient, queries: list[str], *, anime: bool
-) -> list[Entry]:
-    """Search queries in order (consuming them), then manual titles, until one finds entries."""
-    while True:
-        if queries:
-            query: str = queries.pop(0)
-        else:
-            # Keep the prompt and input echo out of the command payload.
-            with redirect_stdout(sys.stderr):
-                query = typer.prompt("Search title", err=True).strip()
-            if not query:
-                continue
-        typer.echo(f"Searching for {inline(query)}…", err=True)
-        try:
-            entries = client.search_entries(query=query, anime=anime)
-        except TRANSFER_ERRORS as exc:
-            log_error(f"could not search entries: {describe(exc)}")
-            raise typer.Exit(1) from exc
-        if entries:
-            return entries
-        message = f"no entries found for {query!r}"
-        if anime:
-            message += ". Use --no-anime or --drama to search live action."
-        log_error(message)
+def fetch_entries(client: JimakuClient, query: str) -> list[Entry]:
+    """Return title matches, anime first, or the sorted catalog for an empty query."""
+    try:
+        anime = client.search_entries(query=query, anime=True)
+        live_action = client.search_entries(query=query, anime=False)
+    except TRANSFER_ERRORS as exc:
+        log_error(f"could not search entries: {describe(exc)}")
+        raise typer.Exit(1) from exc
+    if query:
+        return [
+            entry
+            for pair in zip_longest(anime, live_action)
+            for entry in pair
+            if entry is not None
+        ]
+    if not anime and not live_action:
+        log_error("no entries found")
+        raise typer.Exit(1)
+    return sorted(anime + live_action, key=lambda entry: entry.name.casefold())
+
+
+def choose_entry(
+    entries: list[Entry], query: str, *, entry_filter: str
+) -> tuple[Entry | None, str]:
+    """Return the chosen entry and local filter, or request the full catalog."""
+    labels: list[str] = []
+    for entry in entries:
+        category = "anime" if entry.flags.anime else "live action"
+        movie = " movie" if entry.flags.movie else ""
+        details = f"({category}{movie}) ({entry.id})"
+        labels.append(f"{inline(entry.name)}\t\x1b[2m{details}\x1b[0m")
+
+    if query:
+        header = f"Results for {query}"
+        keys = ("ctrl-r",)
+        footer = "Enter: select / Esc: cancel\nCtrl-R: all entries"
+    else:
+        header, keys = "All entries", ()
+        footer = "Enter: select / Esc: cancel"
+    key, selected, entry_filter = choose(
+        "Entry",
+        labels,
+        header=header,
+        footer=footer,
+        keys=keys,
+        options=("--ansi", "--delimiter=\t", "--tabstop=1", "--freeze-right=1"),
+        filter_text=entry_filter,
+    )
+    if key == "ctrl-r":
+        return None, ""
+    [index] = selected
+    return entries[index], entry_filter
 
 
 def choose_releases(
     listing: Listing,
     videos: list[Path],
     prefer_format: str,
+    *,
+    title: str,
 ) -> list[str] | None:
-    """Prompt only for episodes the releases so far miss; None means choose another entry."""
+    """Prompt for uncovered episodes. None reopens entries, [] accepts any release."""
     releases: list[str] = []
-    failed = False
-    for video in videos:
+    errors: list[str] = []
+    # Undo stack of (video_index, releases, errors) before each accepted prompt.
+    # Esc pops the last snapshot; lists are copied because the walk appends to both.
+    history: list[tuple[int, list[str], list[str]]] = []
+    next_video = 0
+    while next_video < len(videos):
+        video_index = next_video
+        video = videos[video_index]
+        next_video += 1
         try:
             episode = video_episode(video.name, movie=listing.movie)
         except ValueError:
-            log_error(f"{video.name}: could not determine an episode number")
-            failed = True
+            errors.append(f"{video.name}: could not determine an episode number")
             continue
         files = listing.for_episode(episode)
         if releases and filter_release(
@@ -256,31 +276,44 @@ def choose_releases(
             continue
         candidates = filter_release(files, [], prefer_format, movie=listing.movie)
         if not candidates:
-            log_error(f"{video.name}: no subtitles available")
+            logger.debug("No subtitles for %s", video.name)
             continue
-        typer.echo(f"Subtitles for {inline(video.name)}:", err=True)
-        keys = {"esc": "Esc: back to entries"}
-        if releases:
-            keys["ctrl-x"] = "Ctrl-X: finish with earlier releases"
-        key, selected = choose(
+        logger.debug("Choosing a release for %s", video.name)
+        header = title if episode is None else f"E{episode:02d} - {title}"
+        finish = (
+            " -> ".join(inline(release) for release in releases)
+            if releases
+            else "any release"
+        )
+        key, selected, _ = choose(
             "Subtitle release",
-            [file.name for file in candidates],
+            [inline(file.name) for file in candidates],
+            header=header,
+            footer=(
+                "Enter: select / Tab: select multiple\n"
+                f"Esc: back / Ctrl-X: finish ({finish})"
+            ),
             multi=True,
-            keys=keys,
+            keys=("esc", "ctrl-x"),
         )
         if key == "esc":
-            return None
+            if not history:
+                return None
+            next_video, releases, errors = history.pop()
+            continue
         if key == "ctrl-x":
-            # Later episodes need no prompt; download reports any still missing.
             break
+        history.append((video_index, releases.copy(), errors.copy()))
         for index in selected:
             pattern = release_pattern(candidates[index].name, movie=listing.movie)
             if pattern not in releases:
                 releases.append(pattern)
-    if failed:
-        raise typer.Exit(1)
-    if not releases:
-        log_error("no subtitle releases selected; no command generated")
+    else:
+        if not releases and not errors:
+            errors.append(f"{title}: no subtitles available for any video")
+    if errors:
+        for message in errors:
+            log_error(message)
         raise typer.Exit(1)
     return releases
 
@@ -324,29 +357,23 @@ def choose(
     message: str,
     labels: list[str],
     *,
+    header: str,
+    footer: str,
     multi: bool = False,
-    keys: dict[str, str] | None = None,
-) -> tuple[str, list[int]]:
-    """Choose by hidden index; return the extra key pressed ("" for Enter) and indices.
+    keys: tuple[str, ...] = (),
+    options: tuple[str, ...] = (),
+    filter_text: str = "",
+) -> tuple[str, list[int], str]:
+    """Return the extra key ("" for Enter), indices in mark order and the filter.
 
-    `keys` maps extra fzf keys to header hints; an extra key returns no indices.
-    fzf's UI uses stderr, not the command payload.
+    Callers escape label data before adding any formatting. An extra key
+    discards the current marks, including when the filter has no matches.
     """
-    keys = keys or {}
     env = {
         name: value
         for name, value in os.environ.items()
         if name not in {"FZF_DEFAULT_OPTS", "FZF_DEFAULT_OPTS_FILE"}
     }
-    header = (
-        "Tab/Shift-Tab: mark in priority order; Enter: accept"
-        if multi
-        else "Type to filter; Enter: select"
-    )
-    # Key hints get their own line; fzf truncates long header lines on narrow terminals.
-    header += "\n" + "; ".join(
-        [*keys.values(), "Ctrl-C: cancel" if "esc" in keys else "Esc: cancel"]
-    )
     try:
         # iterfzf's callable waits before reading stdout and can fill the result pipe.
         # run() uses communicate() to drain it while fzf is still running.
@@ -356,16 +383,20 @@ def choose(
                 "--multi" if multi else "--no-multi",
                 "--sort",
                 f"--prompt={message}: ",
-                f"--header={header}",
-                "--delimiter=\t",
-                "--with-nth=2..",
-                "--height=40%",
+                "--header-first",
+                f"--header={inline(header)}",
+                f"--footer={footer}",
+                "--accept-nth={n}",
+                "--height=~40%",
                 "--layout=reverse",
+                "--ellipsis=… ",
+                "--bind=enter:accept-non-empty",
+                f"--query={filter_text}",
+                "--print-query",
+                *options,
                 *((f"--expect={','.join(keys)}",) if keys else ()),
             ],
-            input="".join(
-                f"{index}\t{inline(label)}\n" for index, label in enumerate(labels)
-            ).encode("utf-8"),
+            input="".join(f"{label}\n" for label in labels).encode("utf-8"),
             stdout=subprocess.PIPE,
             stderr=None,
             env=env,
@@ -376,13 +407,14 @@ def choose(
     except OSError as exc:
         log_error(f"could not run fzf: {exc}")
         raise typer.Exit(1) from exc
-    output = process.stdout
+    line, _, output = process.stdout.partition(b"\n")
+    filter_text = line.decode()
     if keys:
         line, _, output = output.partition(b"\n")
         key = line.decode()
         # fzf exits 1 if the local filter has no matches, even with an expected key.
         if key in keys and process.returncode in (0, 1):
-            return key, []
+            return key, [], filter_text
     if process.returncode != 0 or not output:
         raise typer.Abort()
-    return "", [int(row.split(b"\t", 1)[0]) for row in output.splitlines()]
+    return "", [int(row) for row in output.splitlines()], filter_text

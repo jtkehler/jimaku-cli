@@ -33,6 +33,7 @@ pytestmark = pytest.mark.skipif(os.name != "posix", reason="requires a Unix PTY"
 TIMEOUT = 8.0
 ANSI_CSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
 FZF_STARTED = b"[real bundled fzf]"
+BULK_ROWS = 13_000  # Their row numbers total 66,890 bytes, more than a 64 KiB pipe.
 
 
 def child_main(mode: str, directory: str) -> None:
@@ -60,6 +61,7 @@ def child_main(mode: str, directory: str) -> None:
 
     from jimaku_cli import cli, search
     from jimaku_cli.api import Entry, EntryFlags, FileEntry
+    from jimaku_cli.output import inline
 
     def forbidden_download(*_args: object, **_kwargs: object) -> None:
         raise AssertionError("fixture API search must never start a download")
@@ -75,27 +77,29 @@ def child_main(mode: str, directory: str) -> None:
             print(
                 f"[fixture API] search_entries {query!r} anime={anime}", file=sys.stderr
             )
-            if mode == "manual":
+            if not query:
+                entries = [
+                    Entry(99, "Zulu", "", EntryFlags(anime=True)),
+                    Entry(1337, "Ao Haru Ride", "", EntryFlags(anime=True)),
+                    Entry(4450, "Ao Haru Ride", ""),
+                    Entry(5728, "Ao Haru Ride", "", EntryFlags(movie=True)),
+                    Entry(42, "alpha", ""),
+                ]
+            elif mode == "miss":
                 return []
-            entries = [
-                Entry(
-                    42,
-                    "Fixture API: 別の作品",
-                    "2026-01-01T00:00:00Z",
-                    EntryFlags(anime=True),
-                ),
-                Entry(
-                    99,
-                    "Fixture API: 葬送のフリーレン",
-                    "2026-01-01T00:00:00Z",
-                    EntryFlags(anime=True),
-                ),
-            ]
-            if mode == "retry":
-                if query == "見つからない作品":
-                    return []
-                return [entries[1] if query == "葬送のフリーレン" else entries[0]]
-            return entries
+            elif mode == "resize":
+                title = "Long " + "タイトル" * 20
+                entries = [
+                    Entry(1337, title, "", EntryFlags(anime=True)),
+                    Entry(5728, title, "", EntryFlags(movie=True)),
+                    Entry(42, "Other", ""),
+                ]
+            else:
+                entries = [
+                    Entry(42, "別の作品", ""),
+                    Entry(99, "葬送のフリーレン", "", EntryFlags(anime=True)),
+                ]
+            return [entry for entry in entries if entry.flags.anime == anime]
 
         def get_files(self, entry_id: int) -> list[FileEntry]:
             print(f"[fixture API] get_files {entry_id}", file=sys.stderr)
@@ -104,7 +108,7 @@ def child_main(mode: str, directory: str) -> None:
                 "[Beta] Show - 01.srt",
                 "[Gamma] Show - 01.srt",
                 "[Delta] Show - 02.srt",
-                "[Delta] Show - 07.srt",
+                "[Epsilon] Show - 07.srt",
             )
             return [
                 FileEntry(
@@ -124,17 +128,20 @@ def child_main(mode: str, directory: str) -> None:
         patcher.setattr(search, "download", forbidden_download)
         if mode.startswith("choose"):
             labels = ["Alpha 別の作品", "Beta 葬送のフリーレン", "Gamma 日本語"]
+            options: tuple[str, ...] = ()
             if mode == "choose-collision":
                 labels = ["Show\n", r"Show\n"]
             elif mode == "choose-bulk":
-                labels = [
-                    f"Release {index:03} " + "日本語" * 60 for index in range(350)
-                ]
+                labels = [f"Release {index}" for index in range(BULK_ROWS)]
+                options = ("--bind=ctrl-a:select-all",)
             try:
-                _, result = search.choose(
+                _, result, _ = search.choose(
                     "Fixture choice",
-                    labels,
+                    [inline(label) for label in labels],
+                    header="Choose a fixture",
+                    footer="Esc cancel",
                     multi=mode in {"choose-multi", "choose-bulk"},
+                    options=options,
                 )
             except typer.Abort:
                 print("Aborted!", file=sys.stderr)
@@ -142,7 +149,11 @@ def child_main(mode: str, directory: str) -> None:
             print(json.dumps(result))
         else:
             cli.app(
-                args=["search", directory, "--no-download"],
+                args=[
+                    "search",
+                    directory,
+                    "--download" if mode == "cancel" else "--no-download",
+                ],
                 prog_name="jimaku",
             )
 
@@ -303,6 +314,15 @@ class TerminalSession:
         _ = os.write(self.master, keys.encode() if isinstance(keys, str) else keys)
         return offset
 
+    def next_picker(self, keys: bytes) -> int:
+        """Send keys that open another picker; return where its output starts.
+
+        The current picker can still redraw after the keys are sent.
+        """
+        offset = self.send(keys)
+        self.wait_for(FZF_STARTED.decode(), after=offset)
+        return self.terminal.index(FZF_STARTED, offset)
+
     def query(self, text: str, total: int) -> None:
         # A pending frame for the previous query can also say 1/N. First force
         # an unmatched query, then wait for the new query's 0/N -> 1/N transition.
@@ -369,13 +389,15 @@ def test_large_multi_selection_does_not_fill_the_result_pipe(
     child_command: ChildCommand,
 ) -> None:
     with start_session(child_command, "choose-bulk") as session:
-        session.wait_for("350/350")
-        offset = session.send(b"\t" * 350)
-        session.wait_for("(350)", after=offset)
+        session.wait_for(f"{BULK_ROWS}/{BULK_ROWS}")
+        offset = session.send(b"\x01")
+        session.wait_for(f"({BULK_ROWS})", after=offset)
         assert session.stdout == b"", session.diagnostic()
         _ = session.send(b"\r")
         assert session.finish() == 0, session.diagnostic()
-        assert session.stdout.decode() == json.dumps(list(range(350))) + "\n"
+        # Mark order has its own test.
+        indices = session.stdout.decode().strip("[]\n").split(", ")
+        assert sorted(indices, key=int) == [str(index) for index in range(BULK_ROWS)]
 
 
 def test_choose_multi_enter_without_marks_selects_current_row(
@@ -410,6 +432,10 @@ def test_choose_cancellation_emits_no_selection(
         assert session.terminal.count(FZF_STARTED) == 1
 
 
+def api_calls(session: TerminalSession) -> list[str]:
+    return re.findall(r"\[fixture API\] ([^\r\n]+)", session.terminal.decode())
+
+
 def select_fixture_entry(session: TerminalSession) -> None:
     session.wait_for("2/2")
     session.query("フリーレン", 2)
@@ -426,7 +452,6 @@ def select_fixture_entry(session: TerminalSession) -> None:
         {
             "JIMAKU_SEARCH_PREFER_FORMAT": "ASS",
             "JIMAKU_SEARCH_ALL": "true",
-            "JIMAKU_SEARCH_ANIME": "false",
             "JIMAKU_SEARCH_DOWNLOAD": "true",
             "JIMAKU_SEARCH_RENAME": "false",
         },
@@ -447,6 +472,9 @@ def test_search_fixture_api_emits_only_complete_command_in_mark_order(
             offset = session.send(key)
             session.wait_for(f"({count})", after=offset)
             assert session.stdout == b"", session.diagnostic()
+        # Enter still accepts marks hidden by an unmatched filter.
+        offset = session.send("xyz")
+        session.wait_for("0/3", after=offset)
         _ = session.send(b"\r")
         assert session.finish() == 0, session.diagnostic()
         expected = [
@@ -462,7 +490,13 @@ def test_search_fixture_api_emits_only_complete_command_in_mark_order(
         ]
         if env_options:
             expected.extend(["--prefer-format", "ass", "--all"])
-        assert f"anime={not bool(env_options)}".encode() in session.terminal
+        assert api_calls(session) == [
+            "search_entries 'Show' anime=True",
+            "search_entries 'Show' anime=False",
+            "get_files 99",
+        ]
+        assert b"Searching for" not in session.terminal
+        assert b"Subtitles for" not in session.terminal
         assert session.stdout.endswith(b"\n") and session.stdout.count(b"\n") == 1
         assert shlex.split(session.stdout.decode()) == expected
         assert session.terminal.count(FZF_STARTED) == 2
@@ -474,37 +508,100 @@ def test_search_fixture_api_emits_only_complete_command_in_mark_order(
         ]
 
 
-def test_search_ctrl_r_retries_manual_queries_with_and_without_local_matches(
-    child_command: ChildCommand,
+@pytest.mark.parametrize("route", ["no-title", "miss", "ctrl-r", "ctrl-r-no-match"])
+def test_catalog_order_filtering_and_movie_selection(
+    child_command: ChildCommand, route: str
 ) -> None:
-    # Both parsers have usable, distinct titles; Ctrl-R must skip the alternate.
-    _ = (child_command.videos / "Show - 01.mkv").rename(
-        child_command.videos / "Wedding.Impossible.2024.S01E07.1080p.WEB-DL.mkv"
-    )
-    child_command.environment["JIMAKU_SEARCH_ANIME"] = "false"
-    with start_session(child_command, "retry") as session:
-        session.wait_for("1/1")
-        offset = session.send(b"\x12")
-        session.wait_for("Search title:", after=offset)
-        offset = session.send("別の題名\r")
-        session.wait_for("1/1", after=offset)
+    if route == "no-title":
+        _ = (child_command.videos / "Show - 01.mkv").rename(
+            child_command.videos / "[HYSUB][Hidan no Aria][01][JP].mkv"
+        )
+    with start_session(child_command, route) as session:
+        offset = 0
+        if route.startswith("ctrl-r"):
+            session.wait_for("Ctrl-R: all entries")
+            offset = session.send("anime" if route == "ctrl-r" else "xyz")
+            session.wait_for("1/2" if route == "ctrl-r" else "0/2", after=offset)
+            offset = session.next_picker(b"\x12")
+        session.wait_for("All entries", after=offset)
+        session.wait_for("Enter: select / Esc: cancel", after=offset)
 
-        # Retrying works even when fzf has no highlighted entry to accept.
-        offset = session.send("__fixture_no_match__")
-        session.wait_for("0/1", after=offset)
-        offset = session.send(b"\x12")
-        session.wait_for("Search title:", after=offset)
-        offset = session.send("見つからない作品\r")
-        session.wait_for("Search title:", after=offset)
-        offset = session.send("葬送のフリーレン\r")
-        session.wait_for("1/1", after=offset)
-        assert session.stdout == b"", session.diagnostic()
-        assert b"[fixture API] get_files" not in session.terminal
+        # The catalog starts unfiltered and clearing a filter restores the same
+        # order, including anime first among the three identically named entries.
+        for attempt in range(2):
+            if attempt:
+                offset = session.send("xyz")
+                session.wait_for("0/5", after=offset)
+                offset = session.send(b"\x15")
+            session.wait_for("5/5", after=offset)
+            session.wait_for("Zulu", after=offset)
+            frame = ANSI_CSI.sub(b"", bytes(session.terminal[offset:]))
+            assert b"Ctrl-R" not in frame
+            assert re.findall(rb"\((\d+)\)", frame)[:5] == [
+                b"42",
+                b"1337",
+                b"4450",
+                b"5728",
+                b"99",
+            ], session.diagnostic()
 
-        offset = session.send(b"\r")
+        # With no matches, Enter does nothing and Ctrl-R leaves the typo
+        # in place. Backspacing the last letter should find only the film.
+        offset = session.send("moviex")
+        session.wait_for("0/5", after=offset)
+        offset = session.send(b"\r\x12\x7f")
+        session.wait_for("1/5", after=offset)
+        session.wait_for("Entry: movie", after=offset)
+        session.wait_for("(5728)", after=offset)
+        offset = session.send(b"\x12\r")
         session.wait_for("Subtitle release:", after=offset)
-        session.wait_for("1/1", after=offset)
-        # Ctrl-R remains a normal fzf key in the release picker, not a new search.
+        session.wait_for("Ao Haru Ride", after=offset)
+        _ = session.send(b"\x18")
+        assert session.finish() == 0, session.diagnostic()
+        assert shlex.split(session.stdout.decode()) == [
+            "jimaku",
+            "download",
+            str(child_command.videos.resolve()),
+            "--id",
+            "5728",
+        ]
+        queries = [""] if route == "no-title" else ["Show", ""]
+        assert api_calls(session) == [
+            *(
+                f"search_entries {query!r} anime={anime}"
+                for query in queries
+                for anime in (True, False)
+            ),
+            "get_files 5728",
+        ]
+        assert session.terminal.count(FZF_STARTED) == (
+            3 if route.startswith("ctrl-r") else 2
+        )
+
+
+@pytest.mark.parametrize("catalog", [False, True])
+def test_esc_restores_entry_filter_and_allows_switching_entries(
+    child_command: ChildCommand, catalog: bool
+) -> None:
+    with start_session(child_command, "miss" if catalog else "search") as session:
+        total = 5 if catalog else 2
+        query = "Ride anime" if catalog else "live action"
+        session.wait_for(f"{total}/{total}")
+        session.query(query, total)
+        offset = session.send(b"\r")
+        session.wait_for("3/3", after=offset)
+        session.query("Gamma", 3)
+        offset = session.send(b"\t")
+        session.wait_for("(1)", after=offset)
+        offset = session.send(b"\x1b")
+        session.wait_for(f"Entry: {query}", after=offset)
+        session.wait_for(f"1/{total}", after=offset)
+        session.wait_for("(1337)" if catalog else "(42)", after=offset)
+        session.query("movie" if catalog else "anime", total)
+        offset = session.send(b"\r")
+        session.wait_for("5/5 (0)" if catalog else "3/3 (0)", after=offset)
+        session.query("Alpha", 5 if catalog else 3)
+        # Ctrl-R has no binding in a release picker either.
         _ = session.send(b"\x12\r")
         assert session.finish() == 0, session.diagnostic()
         assert shlex.split(session.stdout.decode()) == [
@@ -512,45 +609,118 @@ def test_search_ctrl_r_retries_manual_queries_with_and_without_local_matches(
             "download",
             str(child_command.videos.resolve()),
             "--id",
-            "99",
+            "5728" if catalog else "99",
             "--release",
-            "Delta",
+            "Alpha",
         ]
         assert session.stdout.count(b"\n") == 1
-        assert re.findall(
-            r"\[fixture API\] search_entries [^\r\n]+",
-            session.terminal.decode(),
-        ) == [
-            f"[fixture API] search_entries {query!r} anime=False"
-            for query in (
-                "Wedding Impossible",
-                "別の題名",
-                "見つからない作品",
-                "葬送のフリーレン",
-            )
+        assert session.terminal.count(FZF_STARTED) == 4
+        assert api_calls(session) == [
+            "search_entries 'Show' anime=True",
+            "search_entries 'Show' anime=False",
+            *(
+                ["search_entries '' anime=True", "search_entries '' anime=False"]
+                if catalog
+                else []
+            ),
+            "get_files 1337" if catalog else "get_files 42",
+            "get_files 5728" if catalog else "get_files 99",
         ]
-        assert b"[fixture API] get_files 99" in session.terminal
 
 
-def test_search_esc_returns_from_release_selection_to_entries(
+def test_resize_preserves_filter_highlight_and_long_title_suffix(
     child_command: ChildCommand,
 ) -> None:
+    with start_session(child_command, "resize") as session:
+        session.wait_for("3/3")
+        offset = session.send("Long")
+        session.wait_for("2/3", after=offset)
+        offset = session.send(b"\x1b[B")
+        session.wait_for("(5728)", after=offset)
+        for columns in (40, 120):
+            offset = len(session.terminal)
+            termios.tcsetwinsize(session.master, (32, columns))
+            session.wait_for("Entry: Long", after=offset)
+            session.wait_for("2/3", after=offset)
+            session.wait_for("… (live action movie) (5728)", after=offset)
+        assert session.terminal.count(FZF_STARTED) == 1
+        offset = session.send(b"\r")
+        session.wait_for("Subtitle release:", after=offset)
+        _ = session.send(b"\x18")
+        assert session.finish() == 0, session.diagnostic()
+        assert api_calls(session)[-1] == "get_files 5728"
+        assert shlex.split(session.stdout.decode())[-2:] == ["--id", "5728"]
+
+
+def test_enter_ignores_unmatched_filters_and_shows_footers(
+    child_command: ChildCommand,
+) -> None:
+    (child_command.videos / "Show - 02.mkv").touch()
     with start_session(child_command, "search") as session:
-        session.wait_for("2/2")
-        session.query("別の作品", 2)
-        offset = session.send(b"\r")
-        session.wait_for("3/3", after=offset)
-        session.query("Gamma", 3)
-        offset = session.send(b"\t")
-        session.wait_for("(1)", after=offset)
-        # Back to the same results; the marked Gamma is discarded with its entry.
-        offset = session.send(b"\x1b")
+        session.wait_for("Enter: select / Esc: cancel")
+        session.wait_for("Ctrl-R: all entries")
+        offset = session.send("xyz")
+        session.wait_for("0/2", after=offset)
+        offset = session.send(b"\r\x15")
         session.wait_for("2/2", after=offset)
-        session.query("フリーレン", 2)
+        offset = session.next_picker(b"\x12")
+        session.wait_for("All entries", after=offset)
+        session.wait_for("Enter: select / Esc: cancel", after=offset)
+        assert b"Ctrl-R" not in session.terminal[offset:]
+        offset = session.send("xyz")
+        session.wait_for("0/5", after=offset)
+        offset = session.send(b"\r\x15")
+        session.wait_for("5/5", after=offset)
         offset = session.send(b"\r")
+        session.wait_for("E01 - alpha", after=offset)
+        session.wait_for("Enter: select / Tab: select multiple", after=offset)
+        session.wait_for("Esc: back / Ctrl-X: finish (any release)", after=offset)
+        offset = session.send("xyz")
+        session.wait_for("0/3", after=offset)
+        offset = session.send(b"\r\x15")
         session.wait_for("3/3", after=offset)
-        session.query("Alpha", 3)
-        _ = session.send(b"\r")
+        offset = session.send(b"\t\t")
+        session.wait_for("(2)", after=offset)
+        offset = session.send(b"\r")
+        session.wait_for("E02 - alpha", after=offset)
+        session.wait_for("Enter: select / Tab: select multiple", after=offset)
+        session.wait_for("Esc: back / Ctrl-X: finish (Alpha -> Beta)", after=offset)
+        _ = session.send(b"\x18")
+        assert session.finish() == 0, session.diagnostic()
+        assert session.terminal.count(FZF_STARTED) == 4
+        assert shlex.split(session.stdout.decode())[-6:] == [
+            "--id",
+            "42",
+            "--release",
+            "Alpha",
+            "--release",
+            "Beta",
+        ]
+
+
+@pytest.mark.parametrize("backtrack", [False, True])
+def test_first_prompt_ctrl_x_ignores_marks_and_unmatched_filter(
+    child_command: ChildCommand, backtrack: bool
+) -> None:
+    for episode in (2, 7):
+        (child_command.videos / f"Show - {episode:02}.mkv").touch()
+    with start_session(child_command, "search") as session:
+        select_fixture_entry(session)
+        if backtrack:
+            for key, episode in ((b"\r", 2), (b"\r", 7), (b"\x1b", 2), (b"\x1b", 1)):
+                if key == b"\x1b":
+                    offset = session.send("xyz")
+                    session.wait_for("0/1", after=offset)
+                offset = session.send(key)
+                session.wait_for(f"E{episode:02} - 葬送のフリーレン", after=offset)
+                session.wait_for("(0)", after=offset)
+            session.wait_for("Esc: back / Ctrl-X: finish (any release)", after=offset)
+        else:
+            offset = session.send(b"\t")
+            session.wait_for("(1)", after=offset)
+        offset = session.send("xyz")
+        session.wait_for("0/3", after=offset)
+        _ = session.send(b"\x18")
         assert session.finish() == 0, session.diagnostic()
         assert shlex.split(session.stdout.decode()) == [
             "jimaku",
@@ -558,15 +728,12 @@ def test_search_esc_returns_from_release_selection_to_entries(
             str(child_command.videos.resolve()),
             "--id",
             "99",
-            "--release",
-            "Alpha",
         ]
-        assert session.stdout.count(b"\n") == 1
-        assert session.terminal.count(FZF_STARTED) == 4
-        assert re.findall(r"\[fixture API\] [^\r\n]+", session.terminal.decode()) == [
-            "[fixture API] search_entries 'Show' anime=True",
-            "[fixture API] get_files 42",
-            "[fixture API] get_files 99",
+        assert session.terminal.count(FZF_STARTED) == (6 if backtrack else 2)
+        assert api_calls(session) == [
+            "search_entries 'Show' anime=True",
+            "search_entries 'Show' anime=False",
+            "get_files 99",
         ]
 
 
@@ -582,6 +749,8 @@ def test_search_ctrl_x_finishes_with_earlier_releases(
         session.wait_for("1/1", after=offset)
         offset = session.send(b"\t")
         session.wait_for("(1)", after=offset)
+        offset = session.send("xyz")
+        session.wait_for("0/1", after=offset)
         _ = session.send(b"\x18")
         assert session.finish() == 0, session.diagnostic()
         # The marked Delta is ignored; only releases from earlier prompts remain.
@@ -602,10 +771,10 @@ def test_search_ctrl_x_finishes_with_earlier_releases(
     "stage, key",
     [
         pytest.param(stage, key, id=f"{name}-{stage}")
-        for stage in ("entry", "release", "later-release")
+        for stage in ("entry", "catalog", "release", "later-release")
         for name, key in (("esc", b"\x1b"), ("ctrl-c", b"\x03"), ("eof", b"\x04"))
-        # In release pickers, Esc returns to entry selection instead.
-        if name != "esc" or stage == "entry"
+        # Esc goes back one step in a release picker.
+        if name != "esc" or stage in {"entry", "catalog"}
     ],
 )
 def test_search_fixture_api_cancellation_has_no_partial_command(
@@ -615,9 +784,12 @@ def test_search_fixture_api_cancellation_has_no_partial_command(
 ) -> None:
     if stage == "later-release":
         (child_command.videos / "Show - 02.mkv").touch()
-    with start_session(child_command, "search") as session:
-        if stage == "entry":
+    with start_session(child_command, "cancel") as session:
+        if stage in {"entry", "catalog"}:
             session.wait_for("2/2")
+            if stage == "catalog":
+                offset = session.send(b"\x12")
+                session.wait_for("5/5", after=offset)
         else:
             select_fixture_entry(session)
             session.query("Gamma", 3)
@@ -637,33 +809,9 @@ def test_search_fixture_api_cancellation_has_no_partial_command(
         assert session.stdout == b"", session.diagnostic()
         assert b"Aborted" in session.terminal
         assert b"Traceback" not in session.terminal
-        expected_choosers = {"entry": 1, "release": 2, "later-release": 3}
+        expected_choosers = {"entry": 1, "catalog": 2, "release": 2, "later-release": 3}
         assert session.terminal.count(FZF_STARTED) == expected_choosers[stage]
         assert all(path.suffix == ".mkv" for path in child_command.videos.iterdir())
-
-
-@pytest.mark.parametrize("key", [b"\x03", b"\x04"], ids=["ctrl-c", "eof"])
-@pytest.mark.parametrize("mode", ["manual", "retry"])
-def test_search_fixture_api_manual_title_cancel_keeps_input_echo_off_stdout(
-    child_command: ChildCommand,
-    key: bytes,
-    mode: str,
-) -> None:
-    with start_session(child_command, mode) as session:
-        if mode == "retry":
-            session.wait_for("1/1")
-            _ = session.send(b"\x12")
-        session.wait_for("Search title:")
-        offset = session.send("見つからない作品\r")
-        session.wait_for("Search title:", after=offset)
-        assert session.stdout == b"", session.diagnostic()
-        # Unlike raw fzf input, Ctrl-D here is real canonical-terminal EOF.
-        _ = session.send(key)
-        assert session.finish() == 1, session.diagnostic()
-        assert session.stdout == b"", session.diagnostic()
-        assert "見つからない作品".encode() in session.terminal
-        assert b"Aborted" in session.terminal
-        assert session.terminal.count(FZF_STARTED) == (1 if mode == "retry" else 0)
 
 
 def test_pty_cleanup_reaps_fzf_after_a_test_failure(

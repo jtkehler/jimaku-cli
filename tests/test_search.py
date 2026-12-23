@@ -1,6 +1,7 @@
 """The setup wizard emits a reproducible command, not subtitle downloads."""
 
 import argparse
+import io
 import logging
 import os
 import re
@@ -18,38 +19,41 @@ from typer.testing import CliRunner
 from jimaku_cli import cli, postprocess
 from jimaku_cli.api import Entry, EntryFlags, FileEntry, JimakuError
 from jimaku_cli.download import match
-from jimaku_cli.search import app, choose, release_pattern
+from jimaku_cli.search import app, choose, choose_entry, fetch_entries, release_pattern
 
 from .helpers import state
 
+type FzfCalls = list[tuple[list[str], list[str]]]
+
 
 @pytest.fixture(autouse=True)
-def fzf_input(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Stub only the terminal UI: test input is one-based indices per prompt.
+def fzf_input(monkeypatch: pytest.MonkeyPatch) -> FzfCalls:
+    """Record arguments and rows without leaving picker output on stderr.
 
-    Space-separated indices represent items marked in that order. An input line
-    naming an expected fzf key, such as `ctrl-r`, `esc`, or `ctrl-x`, presses that
-    key. Manual title prompts still use real Typer input. Real fzf is exercised by
-    the PTY tests.
+    Supply one-based indices in mark order or an expected key per input line.
+    The PTY tests exercise real filtering and keyboard input.
     """
     for name in tuple(os.environ):
         if name.startswith("JIMAKU_SEARCH_"):
             monkeypatch.delenv(name)
+    calls: FzfCalls = []
 
     def select(
-        args: list[str], *, input: bytes, **_options: object
+        args: list[str], *, input: bytes, **options: object
     ) -> subprocess.CompletedProcess[bytes]:
-        rows = input.decode("utf-8").splitlines()
-        for number, row in enumerate(rows, 1):
-            label = row.split("\t", 1)[1]
-            typer.echo(f"{number}. {label}", err=True)
-        prompt = next(
-            arg.removeprefix("--prompt=") for arg in args if arg.startswith("--prompt=")
-        )
-        typer.echo(prompt, err=True)
+        assert options["stdout"] == subprocess.PIPE
+        assert options["stderr"] is None  # fzf needs the inherited terminal.
+        assert options["check"] is False
+        assert "capture_output" not in options
+        rows = input.decode().splitlines()
+        calls.append((args, rows))
         answer = sys.stdin.readline()
         if not answer:
             raise KeyboardInterrupt
+        output = ""
+        if "--print-query" in args:
+            query = next(arg for arg in args if arg.startswith("--query="))
+            output = query.removeprefix("--query=") + "\n"
         expected = [
             key
             for arg in args
@@ -57,18 +61,18 @@ def fzf_input(monkeypatch: pytest.MonkeyPatch) -> None:
             for key in arg.removeprefix("--expect=").split(",")
         ]
         if answer.strip() in expected:
-            return subprocess.CompletedProcess(
-                args, 0, stdout=f"{answer.strip()}\n".encode()
-            )
-        indices = [int(value) - 1 for value in answer.split()]
-        if "--multi" not in args:
-            assert len(indices) == 1, "entry selection must be single-choice"
-        selected = "".join(rows[index] + "\n" for index in indices).encode("utf-8")
-        if expected:
-            selected = b"\n" + selected
-        return subprocess.CompletedProcess(args, 0, stdout=selected)
+            output += answer.strip() + "\n"
+        else:
+            if expected:
+                output += "\n"
+            indices = [int(value) - 1 for value in answer.split()]
+            if "--multi" not in args:
+                assert len(indices) == 1, "entry selection must be single-choice"
+            output += "".join(f"{index}\n" for index in indices)
+        return subprocess.CompletedProcess(args, 0, stdout=output.encode())
 
     monkeypatch.setattr("jimaku_cli.search.subprocess.run", select)
+    return calls
 
 
 class SearchClient:
@@ -84,7 +88,7 @@ class SearchClient:
 
     def search_entries(self, query: str, *, anime: bool) -> list[Entry]:
         self.searched.append((query, anime))
-        return self.entries
+        return [entry for entry in self.entries if entry.flags.anime == anime]
 
     def get_entry(self, entry_id: int) -> Entry:
         return next(entry for entry in self.entries if entry.id == entry_id)
@@ -109,50 +113,90 @@ def releases(command: list[str]) -> list[str]:
     return [command[i + 1] for i, arg in enumerate(command) if arg == "--release"]
 
 
-def test_search_selects_an_entry_with_fzf(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("choice, entry_id", [(2, 4450), (4, 5728)])
+def test_search_distinguishes_same_name_entries(
+    tmp_path: Path, fzf_input: FzfCalls, choice: int, entry_id: int
 ) -> None:
-    (tmp_path / "Show - 01.mkv").touch()
-    client = SearchClient([subtitle("[Group] Show - 01.srt")])
-    # Escaped names need no reverse lookup to identify the selected entry.
+    (tmp_path / "Ao Haru Ride - 01.mkv").touch()
+    client = SearchClient([subtitle("[Group] Ao Haru Ride - 01.srt")])
     client.entries = [
-        Entry(42, "Show\n", "2026-01-01T00:00:00Z"),
-        Entry(99, r"Show\n", "2026-01-01T00:00:00Z"),
+        Entry(1337, "Ao Haru Ride", "2026-01-01", EntryFlags(anime=True)),
+        Entry(2132, "Other", "2026-01-01", EntryFlags(anime=True, movie=True)),
+        Entry(4450, "Ao Haru Ride", "2026-01-01"),
+        Entry(5728, "Ao Haru Ride", "2026-01-01", EntryFlags(movie=True)),
     ]
-    calls: list[tuple[list[str], list[str]]] = []
 
-    def select(
-        args: list[str], *, input: bytes, **options: object
-    ) -> subprocess.CompletedProcess[bytes]:
-        assert options["stdout"] == subprocess.PIPE
-        assert (
-            options["stderr"] is None
-        )  # fzf needs the inherited terminal, not a pipe.
-        assert options["check"] is False
-        assert "capture_output" not in options
-        rows = input.decode("utf-8").splitlines()
-        calls.append((rows, args))
-        row = rows[1] if len(calls) == 1 else rows[0]
-        if any(arg.startswith("--expect=") for arg in args):
-            row = "\n" + row
-        return subprocess.CompletedProcess(args, 0, stdout=(row + "\n").encode("utf-8"))
-
-    monkeypatch.setattr("jimaku_cli.search.subprocess.run", select)
-    result = CliRunner().invoke(app, [str(tmp_path)], obj=state(client), input="")
+    result = CliRunner().invoke(
+        app, [str(tmp_path)], obj=state(client), input=f"{choice}\n1\n"
+    )
 
     assert result.exit_code == 0, result.stderr
-    assert client.listed == [99]
-    assert len(calls) == 2
-    assert "--no-multi" in calls[0][1]
-    assert "--multi" in calls[1][1]
-    assert "--sort" in calls[0][1]
-    assert r"Show\n" in calls[0][0][1]
-    assert "\n" not in calls[0][0][1]
-    assert result.stdout.startswith("jimaku download ")
-    assert result.stdout.count("\n") == 1
+    assert result.stderr == ""
+    assert client.searched == [("Ao Haru Ride", True), ("Ao Haru Ride", False)]
+    assert client.listed == [entry_id]
+    assert shlex.split(result.stdout)[3:5] == ["--id", str(entry_id)]
+    (entry_args, labels), (release_args, files) = fzf_input
+    assert labels == [
+        "Ao Haru Ride\t\x1b[2m(anime) (1337)\x1b[0m",
+        "Ao Haru Ride\t\x1b[2m(live action) (4450)\x1b[0m",
+        "Other\t\x1b[2m(anime movie) (2132)\x1b[0m",
+        "Ao Haru Ride\t\x1b[2m(live action movie) (5728)\x1b[0m",
+    ]
+    assert files == ["[Group] Ao Haru Ride - 01.srt"]
+    for args in (entry_args, release_args):
+        assert {
+            "--sort",
+            "--header-first",
+            "--height=~40%",
+            "--ellipsis=… ",
+            "--bind=enter:accept-non-empty",
+            "--query=",
+            "--print-query",
+            "--accept-nth={n}",
+        } <= set(args)
+    assert "--no-multi" in entry_args
+    assert "--header=Results for Ao Haru Ride" in entry_args
+    assert "--expect=ctrl-r" in entry_args
+    entry_options = {"--ansi", "--delimiter=\t", "--tabstop=1", "--freeze-right=1"}
+    assert entry_options <= set(entry_args)
+    assert entry_options.isdisjoint(release_args)
+    assert "--multi" in release_args
+    assert "--expect=esc,ctrl-x" in release_args
+    header = "Ao Haru Ride" if entry_id == 5728 else "E01 - Ao Haru Ride"
+    assert f"--header={header}" in release_args
 
 
-def test_search_selects_multiple_releases_in_mark_order(tmp_path: Path) -> None:
+@pytest.mark.parametrize("query", ["Show", ""])
+def test_choose_entry_preserves_filter_spaces_and_original_entry(
+    monkeypatch: pytest.MonkeyPatch, query: str
+) -> None:
+    entries = [Entry(1, "Show\n", ""), Entry(2, r"Show\n", "")]
+    monkeypatch.setattr(sys, "stdin", io.StringIO("2\n"))
+    selected, saved = choose_entry(entries, query, entry_filter="  Show  ")
+    assert selected is entries[1]
+    assert saved == "  Show  "
+
+
+def test_choose_entry_ctrl_r_clears_filter_and_esc_aborts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entries = [Entry(1, "Show", "")]
+    monkeypatch.setattr(sys, "stdin", io.StringIO("ctrl-r\n"))
+    assert choose_entry(entries, "Show", entry_filter="old") == (None, "")
+
+    def escape(
+        args: list[str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.CompletedProcess(args, 130, stdout=b"")
+
+    monkeypatch.setattr("jimaku_cli.search.subprocess.run", escape)
+    with pytest.raises(typer.Abort):
+        _ = choose_entry(entries, "", entry_filter="old")
+
+
+def test_search_selects_multiple_releases_in_mark_order(
+    tmp_path: Path, fzf_input: FzfCalls
+) -> None:
     for episode in (1, 2, 3):
         (tmp_path / f"Show - {episode:02}.mkv").touch()
     client = SearchClient(
@@ -171,21 +215,94 @@ def test_search_selects_multiple_releases_in_mark_order(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.stderr
     assert releases(shlex.split(result.stdout)) == ["Beta", "Alpha", "Gamma"]
     # Any selected release still covers an episode; no per-release completeness check.
-    assert result.stderr.count("Subtitle release:") == 2
+    assert len(fzf_input) == 3
+    assert result.stderr == ""
     assert client.listed == [42]
     assert result.stdout.count("\n") == 1
 
 
-def test_esc_at_a_later_release_prompt_restarts_from_entry_selection(
+def test_esc_undoes_a_whole_prompt_and_rechecks_covered_episodes(
+    tmp_path: Path, fzf_input: FzfCalls
+) -> None:
+    for episode in (1, 2, 7):
+        (tmp_path / f"Show - {episode:02}.mkv").touch()
+    client = SearchClient(
+        [
+            subtitle("[Alpha] Show - 01.srt"),
+            subtitle("[Beta] Show - 01.srt"),
+            subtitle("[Gamma] Show - 01.srt"),
+            subtitle("[Beta] Show - 02.srt"),
+            subtitle("[Delta] Show - 07.srt"),
+        ]
+    )
+
+    result = CliRunner().invoke(
+        app,
+        [str(tmp_path)],
+        obj=state(client),
+        input="1\n3 2\nesc\n1\n1\n1\n",
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert result.stderr == ""
+    assert releases(shlex.split(result.stdout)) == ["Alpha", "Beta", "Delta"]
+    assert [
+        arg for args, _ in fzf_input[1:] for arg in args if arg.startswith("--header=")
+    ] == [f"--header=E{ep:02} - Show" for ep in (1, 7, 1, 2, 7)]
+    assert (
+        "--footer=Enter: select / Esc: cancel\nCtrl-R: all entries" in fzf_input[0][0]
+    )
+    assert [
+        arg for args, _ in fzf_input[1:] for arg in args if arg.startswith("--footer=")
+    ] == [
+        f"--footer=Enter: select / Tab: select multiple\nEsc: back / Ctrl-X: finish ({finish})"
+        for finish in (
+            "any release",
+            "Gamma -> Beta",
+            "any release",
+            "Alpha",
+            "Alpha -> Beta",
+        )
+    ]
+    assert client.searched == [("Show", True), ("Show", False)]
+    assert client.listed == [42]
+
+
+def test_esc_preserves_earlier_priorities_after_duplicate_patterns(
     tmp_path: Path,
 ) -> None:
-    for episode in (1, 2):
+    for episode in (1, 2, 3):
         (tmp_path / f"Show - {episode:02}.mkv").touch()
     client = SearchClient(
         [
             subtitle("[Alpha] Show - 01.srt"),
             subtitle("[Beta] Show - 01.srt"),
             subtitle("[Gamma] Show - 02.srt"),
+            subtitle("[Gamma] Show - 02.ass"),
+            subtitle("[Delta] Show - 03.srt"),
+        ]
+    )
+
+    result = CliRunner().invoke(
+        app, [str(tmp_path)], obj=state(client), input="1\n2 1\n1 2\nesc\nctrl-x\n"
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert releases(shlex.split(result.stdout)) == ["Beta", "Alpha"]
+    assert client.listed == [42]
+
+
+def test_repeated_esc_returns_to_entries_past_a_missing_first_subtitle(
+    tmp_path: Path, fzf_input: FzfCalls
+) -> None:
+    for episode in (1, 2, 3):
+        (tmp_path / f"Show - {episode:02}.mkv").touch()
+    client = SearchClient(
+        [
+            subtitle("[Alpha] Show - 02.srt"),
+            subtitle("[Beta] Show - 02.srt"),
+            subtitle("[Gamma] Show - 03.srt"),
         ]
     )
     client.entries.append(Entry(99, "Other Show", "2026-01-01T00:00:00Z"))
@@ -194,17 +311,68 @@ def test_esc_at_a_later_release_prompt_restarts_from_entry_selection(
         app,
         [str(tmp_path)],
         obj=state(client),
-        input="1\n1\nesc\n2\n2\n1\n",
+        input="1\n1\nesc\nesc\n2\n2\n1\n",
         catch_exceptions=False,
     )
 
     assert result.exit_code == 0, result.stderr
+    assert result.stderr == ""
     command = shlex.split(result.stdout)
     assert command[command.index("--id") + 1] == "99"
-    # Alpha belonged to the abandoned entry; the new walk restarts at episode 1.
     assert releases(command) == ["Beta", "Gamma"]
-    assert client.searched == [("Show", True)]
+    assert "--header=E02 - Show" in fzf_input[1][0]
+    assert fzf_input[1] == fzf_input[3]
+    assert fzf_input[0] == fzf_input[4]
+    assert client.searched == [("Show", True), ("Show", False)]
     assert client.listed == [42, 99]
+
+
+@pytest.mark.parametrize(
+    "unreadable, finish, reported",
+    [
+        ((2,), "ctrl-x\n", ()),
+        ((2,), "1\n1\n", (2,)),
+        ((0, 2), "ctrl-x\n", (0,)),
+    ],
+)
+def test_esc_restores_only_errors_from_before_the_previous_prompt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    unreadable: tuple[int, ...],
+    finish: str,
+    reported: tuple[int, ...],
+) -> None:
+    # Place unreadable videos around prompts. Normally they sort last.
+    def episode(name: str, *, movie: bool) -> int:
+        assert not movie
+        number = int(Path(name).stem[-2:])
+        if number in unreadable:
+            raise ValueError(name)
+        return number
+
+    monkeypatch.setattr("jimaku_cli.search.video_episode", episode)
+    for number in (1, 3, *unreadable):
+        (tmp_path / f"Show - {number:02}.mkv").touch()
+    client = SearchClient(
+        [
+            subtitle("[Alpha] Show - 01.srt"),
+            subtitle("[Beta] Show - 03.srt"),
+        ]
+    )
+    result = CliRunner().invoke(
+        app, [str(tmp_path)], obj=state(client), input="1\n1\nesc\n" + finish
+    )
+
+    assert result.stderr.splitlines() == [
+        f"error: Show - {number:02}.mkv: could not determine an episode number"
+        for number in reported
+    ]
+    if reported:
+        assert result.exit_code == 1
+        assert result.stdout == ""
+    else:
+        assert result.exit_code == 0, result.stderr
+        assert releases(shlex.split(result.stdout)) == []
 
 
 def test_ctrl_x_finishes_with_earlier_releases(tmp_path: Path) -> None:
@@ -230,6 +398,57 @@ def test_ctrl_x_finishes_with_earlier_releases(tmp_path: Path) -> None:
     assert releases(shlex.split(result.stdout)) == ["Alpha"]
     # Continuing the walk would prompt for episode 3 and abort on EOF.
     assert client.listed == [42]
+
+
+@pytest.mark.parametrize(
+    "flags, expected",
+    [([], [1, 3]), (["--prefer-format", "ass"], [2, 3]), (["--all"], [0, 1, 2, 3])],
+)
+def test_ctrl_x_at_first_prompt_accepts_any_release_and_replays_the_same_download(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    flags: list[str],
+    expected: list[int],
+) -> None:
+    for episode in (1, 2):
+        (tmp_path / f"Show - {episode:02}.mkv").touch()
+    files = [
+        FileEntry("a", "[Alpha] Show - 01.srt", 8, "2026-01-01T00:00:00Z"),
+        FileEntry("b", "[Beta] Show - 01.srt", 8, "2026-01-02T00:00:00Z"),
+        FileEntry("c", "[Gamma] Show - 01.ass", 8, "2026-01-03T00:00:00Z"),
+        FileEntry("d", "[Alpha] Show - 02.srt", 8, "2026-01-01T00:00:00Z"),
+    ]
+    client = SearchClient(files)
+    saved: list[str] = []
+
+    def make_client(**_kwargs: object) -> SearchClient:
+        return client
+
+    def save_subtitle(url: str, dest: Path) -> None:
+        saved.append(url)
+        _ = dest.write_text(url)
+
+    monkeypatch.setenv("JIMAKU_API_KEY", "fixture-key")
+    monkeypatch.setattr(cli, "JimakuClient", make_client)
+    monkeypatch.setattr(client, "download_file", save_subtitle)
+    runner = CliRunner()
+    result = runner.invoke(
+        cli.app,
+        ["search", str(tmp_path), "--download", "--overwrite", *flags],
+        input="1\nctrl-x\n",
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0, result.stderr
+    command = shlex.split(result.stdout)
+    assert "--release" not in command
+    assert sorted(saved) == [files[i].url for i in expected]
+    immediate = saved.copy()
+    saved.clear()
+    replay = runner.invoke(cli.app, command[1:], catch_exceptions=False)
+    assert replay.exit_code == 0, replay.stderr
+    assert saved == immediate
+    assert replay.stderr == result.stderr
 
 
 @pytest.mark.parametrize("download_all", [False, True])
@@ -281,7 +500,9 @@ def test_multi_selection_deduplicates_releases_and_replays_download(
     assert (tmp_path / "[Alpha] Show - 01.ass").exists() is download_all
 
 
-def test_search_accumulates_releases_in_episode_order(tmp_path):
+def test_search_accumulates_releases_in_episode_order(
+    tmp_path: Path, fzf_input: FzfCalls
+) -> None:
     for episode in (10, 2, 1):
         (tmp_path / f"[Local] Show - {episode}.mkv").touch()
     client = SearchClient(
@@ -305,89 +526,57 @@ def test_search_accumulates_releases_in_episode_order(tmp_path):
     assert command[:3] == ["jimaku", "download", str(tmp_path.resolve())]
     assert command[command.index("--id") + 1] == "42"
     assert releases(command) == ["First", "Second"]
-    assert client.searched == [("Show", True)]
+    assert client.searched == [("Show", True), ("Show", False)]
     assert client.listed == [42]
-    assert "[First] Show - 01.srt" in result.stderr
-    assert "[Second] Show - 10.ass" in result.stderr
+    assert result.stderr == ""
+    assert [rows for _, rows in fzf_input[1:]] == [
+        ["[First] Show - 01.srt"],
+        ["[Second] Show - 10.ass"],
+    ]
     assert result.stdout.count("\n") == 1
     assert not list(tmp_path.glob("*.srt"))
 
 
 @pytest.mark.parametrize(
-    "flag, anime",
-    [
-        ("--anime", True),
-        ("--no-anime", False),
-        ("--drama", False),
-    ],
+    "query, ids", [("title", [1, 4, 2, 5, 3]), ("", [5, 2, 4, 3, 1])]
 )
-def test_search_uses_the_same_primary_title_for_each_genre_filter(
-    tmp_path: Path, flag: str, anime: bool
+def test_fetch_entries_interleaves_hits_and_sorts_the_catalog(
+    query: str, ids: list[int]
+) -> None:
+    client = SearchClient([])
+    client.entries = [
+        Entry(1, "zulu", "", EntryFlags(anime=True)),
+        Entry(2, "Bravo", "", EntryFlags(anime=True)),
+        Entry(3, "Mike", "", EntryFlags(anime=True)),
+        Entry(4, "Bravo", ""),
+        Entry(5, "alpha", ""),
+    ]
+
+    entries = fetch_entries(state(client).client, query)
+    assert [entry.id for entry in entries] == ids
+    assert client.searched == [(query, True), (query, False)]
+
+
+@pytest.mark.parametrize("anime", [True, False])
+def test_a_hit_in_either_partition_skips_the_catalog(
+    tmp_path: Path, anime: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / "Wedding.Impossible.2024.S01E07.1080p.WEB-DL.mkv").touch()
     client = SearchClient([subtitle("[Group] Wedding Impossible - 07.srt")])
+    client.entries = [Entry(42, "Wedding Impossible", "", EntryFlags(anime=anime))]
+    monkeypatch.setenv("JIMAKU_SEARCH_ANIME", "invalid")
 
     result = CliRunner().invoke(
-        app,
-        [str(tmp_path), flag],
-        obj=state(client),
-        input="1\n1\n",
-        catch_exceptions=False,
+        app, [str(tmp_path)], obj=state(client), input="1\n1\n", catch_exceptions=False
     )
 
     assert result.exit_code == 0, result.stderr
-    assert client.searched == [("Wedding Impossible", anime)]
-    assert "Search title:" not in result.stderr
-    assert result.stdout.startswith("jimaku download ")
-    assert result.stdout.count("\n") == 1
-
-
-@pytest.mark.parametrize(
-    "filename, anime, episode, queries",
-    [
-        (
-            "[Animax fix] Initial D Fifth Stage - ACT.04 因縁のリベンジバトル.ja.mkv",
-            True,
-            4,
-            ["Initial D Fifth Stage", "Initial D Fifth Stage - ACT"],
-        ),
-        (
-            "Wedding.Impossible.2024.S01E07.1080p.WEB-DL.mkv",
-            False,
-            7,
-            ["Wedding Impossible", "Wedding Impossible 2024"],
-        ),
-    ],
-)
-def test_search_retries_other_parser_after_empty_result(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    filename: str,
-    anime: bool,
-    episode: int,
-    queries: list[str],
-) -> None:
-    (tmp_path / filename).touch()
-    client = SearchClient([subtitle(f"[Group] Show - {episode:02}.srt")])
-
-    def search_entries(query: str, *, anime: bool) -> list[Entry]:
-        client.searched.append((query, anime))
-        return client.entries if query == queries[-1] else []
-
-    monkeypatch.setattr(client, "search_entries", search_entries)
-    result = CliRunner().invoke(
-        app,
-        [str(tmp_path), "--anime" if anime else "--no-anime"],
-        obj=state(client),
-        input="1\n1\n",
-        catch_exceptions=False,
-    )
-
-    assert result.exit_code == 0, result.stderr
-    assert client.searched == [(query, anime) for query in queries]
-    assert "Search title:" not in result.stderr
-    assert result.stdout.startswith("jimaku download ")
-    assert result.stdout.count("\n") == 1
+    assert result.stderr == ""
+    assert client.searched == [
+        ("Wedding Impossible", True),
+        ("Wedding Impossible", False),
+    ]
+    assert client.listed == [42]
 
 
 @pytest.mark.parametrize(
@@ -415,51 +604,79 @@ def test_search_normalizes_fullwidth_and_slash_titles_on_first_query(
 
     result = CliRunner().invoke(
         app,
-        [str(tmp_path), "--no-anime"],
+        [str(tmp_path)],
         obj=state(client),
         input="1\n1\n",
         catch_exceptions=False,
     )
 
     assert result.exit_code == 0, result.stderr
-    assert client.searched == [(query, False)]
+    assert client.searched == [(query, True), (query, False)]
 
 
-@pytest.mark.parametrize("anime", [True, False])
-def test_search_prompts_for_a_title_after_both_parsers_fail(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, anime: bool
+@pytest.mark.parametrize(
+    "filename, title, retry",
+    [
+        ("[HYSUB][Hidan no Aria][01][JP].mkv", "", False),
+        ("S01E01.mkv", "", False),
+        (
+            "Wedding.Impossible.2024.S01E07.1080p.WEB-DL.mkv",
+            "Wedding Impossible",
+            False,
+        ),
+        ("Show - 01.mkv", "Show", True),
+    ],
+)
+def test_search_opens_the_catalog(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fzf_input: FzfCalls,
+    filename: str,
+    title: str,
+    retry: bool,
 ) -> None:
-    (tmp_path / "Wedding.Impossible.2024.S01E07.1080p.WEB-DL.mkv").touch()
-    client = SearchClient([subtitle("[Group] Wedding Impossible - 07.srt")])
+    (tmp_path / filename).touch()
+    client = SearchClient(
+        [subtitle("[Group] Show - 01.srt"), subtitle("[Group] Show - 07.srt")]
+    )
+    if title and not retry:
+        search_entries = client.search_entries
 
-    def search_entries(query: str, *, anime: bool) -> list[Entry]:
-        client.searched.append((query, anime))
-        return client.entries if query == "Correct title" else []
+        def miss_title(query: str, *, anime: bool) -> list[Entry]:
+            entries = search_entries(query, anime=anime)
+            return [] if query else entries
 
-    monkeypatch.setattr(client, "search_entries", search_entries)
+        monkeypatch.setattr(client, "search_entries", miss_title)
+
     result = CliRunner().invoke(
         app,
-        [str(tmp_path), "--anime" if anime else "--no-anime"],
+        [str(tmp_path)],
         obj=state(client),
-        input="   \nStill wrong\nCorrect title\n1\n1\n",
+        input=("ctrl-r\n" if retry else "") + "1\n1\n",
         catch_exceptions=False,
     )
 
     assert result.exit_code == 0, result.stderr
-    queries = ["Wedding Impossible", "Wedding Impossible 2024"]
-    assert client.searched == [
-        (query, anime) for query in [*queries, "Still wrong", "Correct title"]
-    ]
-    assert "Search title:" in result.stderr
-    assert "Still wrong" in result.stderr
-    assert "Correct title" in result.stderr
-    assert result.stdout.startswith("jimaku download ")
-    assert result.stdout.count("\n") == 1
-    assert "Correct title" not in result.stdout
+    assert result.stderr == ""
     assert releases(shlex.split(result.stdout)) == ["Group"]
+    queries = [title, ""] if title else [""]
+    assert client.searched == [(q, anime) for q in queries for anime in (True, False)]
+    assert client.listed == [42]
+    assert len(fzf_input) == (3 if retry else 2)
+    if retry:
+        assert "--expect=ctrl-r" in fzf_input[0][0]
+        assert (
+            "--footer=Enter: select / Esc: cancel\nCtrl-R: all entries"
+            in fzf_input[0][0]
+        )
+    args, _ = fzf_input[-2]
+    assert "--header=All entries" in args
+    assert "--query=" in args and "--print-query" in args
+    assert "--footer=Enter: select / Esc: cancel" in args
+    assert not any(arg.startswith("--expect=") for arg in args)
 
 
-@pytest.mark.parametrize("fail_at", [0, 1, 2])
+@pytest.mark.parametrize("fail_at", [0, 1, 2, 3])
 @pytest.mark.parametrize(
     "error, reason",
     [
@@ -467,171 +684,58 @@ def test_search_prompts_for_a_title_after_both_parsers_fail(
         (requests.Timeout("/api/entries/search?query=private"), "timed out"),
     ],
 )
-def test_search_api_errors_stop_instead_of_trying_another_query(
+def test_search_api_errors_stop_immediately_without_showing_partial_results(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    fzf_input: FzfCalls,
     fail_at: int,
     error: Exception,
     reason: str,
 ) -> None:
-    (tmp_path / "Wedding.Impossible.2024.S01E07.1080p.WEB-DL.mkv").touch()
+    (tmp_path / "Show - 01.mkv").touch()
     client = SearchClient([])
-    queries = ["Wedding Impossible", "Wedding Impossible 2024", "Manual title"]
+    calls = [("Show", True), ("Show", False), ("", True), ("", False)]
 
     def search_entries(query: str, *, anime: bool) -> list[Entry]:
         client.searched.append((query, anime))
         if len(client.searched) == fail_at + 1:
             raise error
-        return []
+        # A successful first half must not hide an error in the second.
+        return client.entries if query == calls[fail_at][0] else []
 
     monkeypatch.setattr(client, "search_entries", search_entries)
-    result = CliRunner().invoke(
-        app,
-        [str(tmp_path), "--download"],
-        obj=state(client),
-        input="Manual title\n",
-    )
+    result = CliRunner().invoke(app, [str(tmp_path), "--download"], obj=state(client))
 
     assert result.exit_code == 1
-    assert f"error: could not search entries: {reason}" in result.stderr.splitlines()
-    # Neither the server's text nor a request error's message is printed.
-    assert "retry later" not in result.stderr and "private" not in result.stderr
-    assert ("Search title:" in result.stderr) is (fail_at == 2)
-    assert client.searched == [(query, True) for query in queries[: fail_at + 1]]
+    assert result.stderr == f"error: could not search entries: {reason}\n"
+    assert client.searched == calls[: fail_at + 1]
     assert client.listed == []
+    assert fzf_input == []
     assert result.stdout == ""
 
 
-def test_manual_retry_api_failure_emits_no_command_or_download(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("filename", ["S01E01.mkv", "Show - 01.mkv"])
+def test_empty_catalog_fails_once_without_opening_fzf(
+    tmp_path: Path, filename: str, fzf_input: FzfCalls
 ) -> None:
-    (tmp_path / "Show - 01.mkv").touch()
-    client = SearchClient([])
-
-    def search_entries(query: str, *, anime: bool) -> list[Entry]:
-        client.searched.append((query, anime))
-        if query == "Show":
-            return client.entries
-        raise requests.Timeout("/api/entries/search?query=private")
-
-    monkeypatch.setattr(client, "search_entries", search_entries)
-    result = CliRunner().invoke(
-        app,
-        [str(tmp_path), "--download"],
-        obj=state(client),
-        input="ctrl-r\nManual title\nAnother title\n",
-    )
-
-    assert result.exit_code == 1
-    assert "error: could not search entries: timed out" in result.stderr.splitlines()
-    assert "private" not in result.stderr
-    assert client.searched == [("Show", True), ("Manual title", True)]
-    assert client.listed == []
-    assert result.stdout == ""
-
-
-@pytest.mark.parametrize("run_download", [False, True])
-def test_cancelling_manual_title_search_emits_nothing(
-    tmp_path: Path,
-    run_download: bool,
-) -> None:
-    (tmp_path / "Wedding.Impossible.2024.S01E07.1080p.WEB-DL.mkv").touch()
+    (tmp_path / filename).touch()
     client = SearchClient([])
     client.entries = []
 
-    result = CliRunner().invoke(
-        app,
-        [str(tmp_path), "--download" if run_download else "--no-download"],
-        obj=state(client),
-        input="Manual title\n",
-    )
+    result = CliRunner().invoke(app, [str(tmp_path), "--download"], obj=state(client))
 
     assert result.exit_code == 1
-    assert "Search title:" in result.stderr
-    assert client.searched == [
-        ("Wedding Impossible", True),
-        ("Wedding Impossible 2024", True),
-        ("Manual title", True),
-    ]
+    assert result.stderr == "error: no entries found\n"
+    assert result.stdout == ""
+    queries = [""] if filename == "S01E01.mkv" else ["Show", ""]
+    assert client.searched == [(q, anime) for q in queries for anime in (True, False)]
     assert client.listed == []
-    assert result.stdout == ""
+    assert fzf_input == []
 
 
-def test_search_uses_the_alternate_when_the_primary_title_is_missing(
-    tmp_path: Path,
+def test_unknown_release_becomes_an_episode_independent_regex(
+    tmp_path: Path, fzf_input: FzfCalls
 ) -> None:
-    (tmp_path / "[HYSUB][Hidan no Aria][01][JP].mkv").touch()
-    client = SearchClient([subtitle("[Group] Show - 01.srt")])
-
-    result = CliRunner().invoke(
-        app, [str(tmp_path)], obj=state(client), input="1\n1\n", catch_exceptions=False
-    )
-
-    assert result.exit_code == 0, result.stderr
-    assert client.searched == [("Hidan no Aria", True)]
-    assert "Searching for Hidan no Aria" in result.stderr
-    assert result.stdout.startswith("jimaku download ")
-    assert result.stdout.count("\n") == 1
-
-
-def test_search_rejects_unusable_titles_before_api_calls(tmp_path: Path) -> None:
-    (tmp_path / "S01E01.mkv").touch()
-    client = SearchClient([])
-
-    result = CliRunner().invoke(app, [str(tmp_path)], obj=state(client))
-
-    assert result.exit_code == 1
-    assert result.stdout == ""
-    assert "error: could not determine a title from S01E01.mkv" in result.stderr
-    assert client.searched == client.listed == []
-
-
-def test_search_recovers_with_manual_title_when_parsing_fails(tmp_path: Path) -> None:
-    (tmp_path / "S01E01.mkv").touch()
-    client = SearchClient([subtitle("[Group] Show - 01.srt")])
-
-    result = CliRunner().invoke(
-        app,
-        [str(tmp_path)],
-        obj=state(client),
-        input="Show\n1\n1\n",
-        catch_exceptions=False,
-    )
-
-    assert result.exit_code == 0, result.stderr
-    assert client.searched == [("Show", True)]
-    assert client.listed == [42]
-    assert "Search title:" in result.stderr
-    assert result.stdout.startswith("jimaku download ")
-    assert result.stdout.count("\n") == 1
-
-
-@pytest.mark.parametrize(
-    "flag, anime",
-    [
-        ("--anime", True),
-        ("--no-anime", False),
-        ("--drama", False),
-    ],
-)
-def test_empty_results_suggest_live_action_only_for_anime_search(
-    tmp_path: Path, flag: str, anime: bool
-) -> None:
-    (tmp_path / "Show - 01.mkv").touch()
-    client = SearchClient([])
-    client.entries = []
-
-    result = CliRunner().invoke(app, [str(tmp_path), flag], obj=state(client))
-
-    assert result.exit_code == 1
-    assert result.stdout == ""
-    assert "error: no entries found for 'Show'" in result.stderr
-    assert ("Use --no-anime or --drama to search live action" in result.stderr) is anime
-    assert client.searched == [("Show", anime)]
-
-
-def test_unknown_release_becomes_an_episode_independent_regex(tmp_path):
     for episode in (1, 2):
         (tmp_path / f"Show - {episode:02}.mkv").touch()
     first = subtitle("Show - 01 (CR 1920x1080 x264 AAC).srt")
@@ -647,7 +751,7 @@ def test_unknown_release_becomes_an_episode_independent_regex(tmp_path):
     assert match(pattern, second.name, movie=False)
     assert not match(pattern, "Show - 02 (Netflix 1920x1080 x264 AAC).srt", movie=False)
     assert not match(pattern, "Show - 02 (CR 1280x720 x264 AAC).srt", movie=False)
-    assert result.stderr.count("Subtitle release:") == 1
+    assert len(fzf_input) == 2
 
 
 @pytest.mark.parametrize(
@@ -771,7 +875,7 @@ def test_search_passes_handling_options_to_the_emitted_command(tmp_path, enabled
 
     result = CliRunner().invoke(
         app,
-        [str(directory), "--no-anime", "--prefer-format", "ASS", *flags],
+        [str(directory), "--prefer-format", "ASS", *flags],
         obj=state(client),
         input="2\n1\n",
         catch_exceptions=False,
@@ -786,12 +890,11 @@ def test_search_passes_handling_options_to_the_emitted_command(tmp_path, enabled
     for name in switches:
         assert (f"--{name}" in command) is enabled
         assert f"--no-{name}" not in command
-    assert "--no-anime" not in command
-    assert client.searched == [("Show", False)]
+    assert client.searched == [("Show", True), ("Show", False)]
     assert client.listed == [99]
 
 
-@pytest.mark.parametrize("case", ["missing", "file", "empty", "no-entries"])
+@pytest.mark.parametrize("case", ["missing", "file", "empty"])
 def test_unusable_search_input_reports_an_error_without_a_command(tmp_path, case):
     directory = tmp_path / "videos"
     client = SearchClient([])
@@ -799,12 +902,8 @@ def test_unusable_search_input_reports_an_error_without_a_command(tmp_path, case
         directory.touch()
     elif case != "missing":
         directory.mkdir()
-        if case == "no-entries":
-            (directory / "Show - 01.mkv").touch()
-            client.entries = []
-        else:
-            (directory / "not-a-video.txt").touch()
-            (directory / "not-a-file.mkv").mkdir()
+        (directory / "not-a-video.txt").touch()
+        (directory / "not-a-file.mkv").mkdir()
 
     result = CliRunner().invoke(app, [str(directory)], obj=state(client))
 
@@ -814,15 +913,16 @@ def test_unusable_search_input_reports_an_error_without_a_command(tmp_path, case
         "missing": "Invalid value",
         "file": "Invalid value",
         "empty": "no video files",
-        "no-entries": "no entries found",
     }[case]
     assert expected in result.stderr
     assert client.listed == []
-    assert client.searched == ([("Show", True)] if case == "no-entries" else [])
+    assert client.searched == []
 
 
 @pytest.mark.parametrize("empty_only", [False, True])
-def test_missing_subtitles_are_reported_without_prompting(tmp_path, empty_only):
+def test_missing_subtitles_only_fail_when_no_video_has_candidates(
+    tmp_path: Path, empty_only: bool, fzf_input: FzfCalls
+) -> None:
     (tmp_path / "Show - 01.mkv").touch()
     (tmp_path / "Show - 02.mkv").touch()
     client = SearchClient(
@@ -836,17 +936,18 @@ def test_missing_subtitles_are_reported_without_prompting(tmp_path, empty_only):
         app, [str(tmp_path)], obj=state(client), input="1\n1\n", catch_exceptions=False
     )
 
-    assert "error: Show - 01.mkv: no subtitles available" in result.stderr
     assert client.listed == [42]
-    assert "Show - 01.zip" not in result.stderr
     if empty_only:
         assert result.exit_code == 1
         assert result.stdout == ""
-        assert "Subtitle release:" not in result.stderr
+        assert result.stderr == "error: Show: no subtitles available for any video\n"
+        assert len(fzf_input) == 1
     else:
         assert result.exit_code == 0, result.stderr
+        assert result.stderr == ""
         assert releases(shlex.split(result.stdout)) == ["Group"]
-        assert result.stderr.count("Subtitle release:") == 1
+        assert len(fzf_input) == 2
+        assert "--header=E02 - Show" in fzf_input[1][0]
 
 
 @pytest.mark.parametrize(
@@ -859,7 +960,9 @@ def test_missing_subtitles_are_reported_without_prompting(tmp_path, empty_only):
         ),
     ],
 )
-def test_listing_failure_exits_before_any_prompt(tmp_path, error, reason):
+def test_listing_failure_exits_before_any_release_prompt(
+    tmp_path, error, reason, fzf_input: FzfCalls
+):
     (tmp_path / "Show - 01.mkv").touch()
     client = SearchClient(error)
 
@@ -872,7 +975,7 @@ def test_listing_failure_exits_before_any_prompt(tmp_path, error, reason):
         in result.stderr.splitlines()
     )
     assert "retry later" not in result.stderr and "private" not in result.stderr
-    assert "Subtitle release:" not in result.stderr
+    assert len(fzf_input) == 1
     assert client.listed == [42]
 
 
@@ -886,19 +989,25 @@ def test_directory_read_failure_is_reported_on_stderr(tmp_path, monkeypatch):
 
     assert result.exit_code == 1
     assert result.stdout == ""
-    assert "directory read denied" in result.stderr
+    assert result.stderr == f"error: could not read {tmp_path}: directory read denied\n"
     assert client.searched == []
 
 
-def test_unreadable_episode_is_not_treated_as_a_movie(tmp_path):
-    (tmp_path / "Show.S01.mkv").touch()
+@pytest.mark.parametrize("videos", [["Show.S01.mkv"], ["Show.S01.mkv", "Show.S02.mkv"]])
+def test_unreadable_episodes_fail_once_per_video(
+    tmp_path: Path, videos: list[str]
+) -> None:
+    for name in videos:
+        (tmp_path / name).touch()
     client = SearchClient([subtitle("[Group] Show - 01.srt")])
 
     result = CliRunner().invoke(app, [str(tmp_path)], obj=state(client), input="1\n1\n")
 
     assert result.exit_code == 1
     assert result.stdout == ""
-    assert "could not determine an episode number" in result.stderr
+    assert result.stderr.splitlines() == [
+        f"error: {name}: could not determine an episode number" for name in videos
+    ]
     assert client.listed == [42]
 
 
@@ -924,7 +1033,9 @@ def test_a_movie_entry_takes_a_video_guessit_types_as_an_episode(
     assert "could not determine an episode number" not in result.stderr
 
 
-def test_movie_search_defaults_to_current_directory(tmp_path, monkeypatch):
+def test_movie_search_defaults_to_current_directory(
+    tmp_path, monkeypatch, fzf_input: FzfCalls
+):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "A Silent Voice.MKV").touch()
     client = SearchClient([subtitle("A Silent Voice.srt")])
@@ -934,7 +1045,8 @@ def test_movie_search_defaults_to_current_directory(tmp_path, monkeypatch):
     )
 
     assert result.exit_code == 0, result.stderr
-    assert client.searched == [("A Silent Voice", True)]
+    assert client.searched == [("A Silent Voice", True), ("A Silent Voice", False)]
+    assert "--header=Show" in fzf_input[1][0]  # Numberless video in a non-movie entry.
     assert client.listed == [42]
     assert shlex.split(result.stdout)[2] == str(tmp_path.resolve())
     [pattern] = releases(shlex.split(result.stdout))
@@ -954,7 +1066,7 @@ def test_numberless_videos_follow_numbered_episodes(tmp_path):
     result = CliRunner().invoke(app, [str(tmp_path)], obj=state(client), input="1\n1\n")
 
     assert result.exit_code == 0, result.stderr
-    assert client.searched == [("Show", True)]
+    assert client.searched == [("Show", True), ("Show", False)]
     assert client.listed == [42]
 
 
@@ -978,7 +1090,7 @@ def test_cancelled_search_leaves_stdout_empty(
 
     assert result.exit_code == 1
     assert result.stdout == ""
-    assert "Aborted" in result.stderr
+    assert result.stderr in ("Aborted.\n", "Aborted!\n")
 
 
 @pytest.mark.parametrize("value", [None, "", "--filter=Show --print-query --multi"])
@@ -995,7 +1107,7 @@ def test_selection_isolated_from_shell_fzf_defaults(
     original = dict(os.environ)
 
     def select(
-        args: list[str], *, input: bytes, env: dict[str, str], **_options: object
+        args: list[str], *, env: dict[str, str], **_options: object
     ) -> subprocess.CompletedProcess[bytes]:
         # Only the child environment is filtered; even during selection the parent
         # retains absent, empty, and nonempty values without a restoration window.
@@ -1010,18 +1122,22 @@ def test_selection_isolated_from_shell_fzf_defaults(
             raise KeyboardInterrupt
         if outcome == "launch-error":
             raise OSError("fzf launch failed")
-        return subprocess.CompletedProcess(args, 0, stdout=input)
+        return subprocess.CompletedProcess(args, 0, stdout=b"\n0\n")
 
     monkeypatch.setattr("jimaku_cli.search.subprocess.run", select)
     if outcome == "cancel":
         with pytest.raises(typer.Abort):
-            _ = choose("Entry", ["Show"])
+            _ = choose("Entry", ["Show"], header="Shows", footer="Esc cancel")
     elif outcome == "launch-error":
         with pytest.raises(typer.Exit) as error:
-            _ = choose("Entry", ["Show"])
+            _ = choose("Entry", ["Show"], header="Shows", footer="Esc cancel")
         assert error.value.exit_code == 1
     else:
-        assert choose("Entry", ["Show"]) == ("", [0])
+        assert choose("Entry", ["Show"], header="Shows", footer="Esc cancel") == (
+            "",
+            [0],
+            "",
+        )
     parent_unchanged = dict(os.environ) == original
     assert parent_unchanged
 
@@ -1045,7 +1161,7 @@ def test_fzf_launch_failure_is_reported_without_a_command(
 
 
 @pytest.mark.parametrize(
-    "returncode, stdout", [(0, b""), (1, b""), (2, b"0\tShow\n"), (130, b"")]
+    "returncode, stdout", [(0, b""), (1, b""), (2, b"\n\n0\n"), (130, b"")]
 )
 def test_unsuccessful_fzf_selection_aborts_without_a_command(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, returncode: int, stdout: bytes
@@ -1087,7 +1203,6 @@ def test_search_resolves_environment_preferences_on_each_invocation(
         "JIMAKU_SEARCH_RENAME": "true",
         "JIMAKU_SEARCH_OVERWRITE": "true",
         "JIMAKU_SEARCH_SYNC": "true",
-        "JIMAKU_SEARCH_ANIME": "false",
         "JIMAKU_SEARCH_DOWNLOAD": "true",
     }
     for name, value in preferences.items():
@@ -1112,7 +1227,7 @@ def test_search_resolves_environment_preferences_on_each_invocation(
         "ass",
         *(f"--{name}" for name in switches),
     ]
-    assert client.searched == [("Show", False)]
+    assert client.searched == [("Show", True), ("Show", False)]
     assert client.listed == [42]
     assert list(tmp_path.iterdir()) == [video]
 
@@ -1124,7 +1239,6 @@ def test_search_resolves_environment_preferences_on_each_invocation(
             "--prefer-format",
             "SRT",
             *(f"--no-{name}" for name in switches),
-            "--anime",
             "--no-download",
         ],
         input="1\n1\n",
@@ -1133,7 +1247,7 @@ def test_search_resolves_environment_preferences_on_each_invocation(
 
     assert overridden.exit_code == 0, overridden.stderr
     assert shlex.split(overridden.stdout) == [*base, "--release", "SrtGroup"]
-    assert client.searched == [("Show", False), ("Show", True)]
+    assert client.searched == [("Show", True), ("Show", False)] * 2
     assert client.listed == [42, 42]
     assert list(tmp_path.iterdir()) == [video]
 
@@ -1148,7 +1262,7 @@ def test_search_resolves_environment_preferences_on_each_invocation(
 
     assert defaults.exit_code == 0, defaults.stderr
     assert shlex.split(defaults.stdout) == [*base, "--release", "SrtGroup"]
-    assert client.searched == [("Show", False), ("Show", True), ("Show", True)]
+    assert client.searched == [("Show", True), ("Show", False)] * 3
     assert client.listed == [42, 42, 42]
     assert list(tmp_path.iterdir()) == [video]
 
@@ -1266,43 +1380,15 @@ def test_cli_options_override_invalid_search_environment(
 
 
 @pytest.mark.parametrize(
-    "env_anime, flags, expected_anime",
+    "flags",
     [
-        ("true", ["--drama"], False),
-        ("invalid", ["--drama"], False),
-        ("true", ["--drama", "--anime"], True),
-        ("false", ["--anime", "--drama"], False),
-        ("true", ["--no-anime", "--drama"], False),
-        ("true", ["--drama", "--no-anime"], False),
+        ["--release", "Group"],
+        ["--prefer-format", "zip"],
+        ["--no-drama"],
+        ["--anime"],
+        ["--no-anime"],
+        ["--drama"],
     ],
-)
-def test_drama_alias_participates_in_anime_option_precedence(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    env_anime: str,
-    flags: list[str],
-    expected_anime: bool,
-) -> None:
-    (tmp_path / "Show - 01.mkv").touch()
-    client = SearchClient([subtitle("[Group] Show - 01.srt")])
-    monkeypatch.setenv("JIMAKU_SEARCH_ANIME", env_anime)
-
-    result = CliRunner().invoke(
-        app,
-        [str(tmp_path), *flags],
-        obj=state(client),
-        input="1\n1\n",
-        catch_exceptions=False,
-    )
-
-    assert result.exit_code == 0, result.stderr
-    assert client.searched == [("Show", expected_anime)]
-    command = shlex.split(result.stdout)
-    assert not {"--anime", "--no-anime", "--drama"} & set(command)
-
-
-@pytest.mark.parametrize(
-    "flags", [["--release", "Group"], ["--prefer-format", "zip"], ["--no-drama"]]
 )
 def test_invalid_options_are_rejected_before_searching(tmp_path, flags):
     client = SearchClient([])
@@ -1314,26 +1400,57 @@ def test_invalid_options_are_rejected_before_searching(tmp_path, flags):
     assert client.searched == client.listed == []
 
 
-def test_api_labels_cannot_inject_terminal_control_characters(tmp_path):
+def test_api_labels_cannot_inject_terminal_control_characters(
+    tmp_path: Path, fzf_input: FzfCalls
+) -> None:
     (tmp_path / "Show.mkv").touch()
     client = SearchClient(
         [
             subtitle("[Group] Show - 01.srt"),
-            subtitle("evil\n\x1b[31m.srt"),
+            subtitle("evil\t\n\x1b[31m.srt"),
         ]
     )
-    client.entries = [Entry(42, "Show\n\x1b[31m", "2026-01-01T00:00:00Z")]
+    client.entries = [Entry(42, "Show\t\n\x1b[31m", "2026-01-01T00:00:00Z")]
 
     result = CliRunner().invoke(app, [str(tmp_path)], obj=state(client), input="1\n1\n")
 
     assert result.exit_code == 0, result.stderr
-    assert r"Show\n\x1b[31m" in result.stderr
-    assert r"evil\n\x1b[31m.srt" in result.stderr
-    assert "\x1b" not in result.stderr
+    assert result.stderr == ""
+    (_, labels), (args, files) = fzf_input
+    assert labels == ["Show\\t\\n\\x1b[31m\t\x1b[2m(live action) (42)\x1b[0m"]
+    assert r"--header=Show\t\n\x1b[31m" in args
+    assert files == ["[Group] Show - 01.srt", "evil\\t\\n\\x1b[31m.srt"]
     assert result.stdout.count("\n") == 1
 
 
-def test_emitted_command_preserves_ansi_directory(tmp_path):
+def test_footer_escapes_control_characters_in_prior_releases(
+    tmp_path: Path, fzf_input: FzfCalls
+) -> None:
+    for episode in (1, 2):
+        (tmp_path / f"Show - {episode:02}.mkv").touch()
+    client = SearchClient(
+        [
+            subtitle("evil\t\n\x1b[31m - 01.srt"),
+            subtitle("[Group] Show - 02.srt"),
+        ]
+    )
+
+    result = CliRunner().invoke(
+        app, [str(tmp_path)], obj=state(client), input="1\n1\nctrl-x\n"
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert result.stderr == ""
+    [footer] = [arg for arg in fzf_input[2][0] if arg.startswith("--footer=")]
+    assert footer.count("\n") == 1
+    assert "\t" not in footer
+    assert "\x1b" not in footer
+    assert r"evil\\t\\n\x1b\[31m" in footer
+
+
+def test_emitted_command_preserves_ansi_directory(
+    tmp_path: Path, fzf_input: FzfCalls
+) -> None:
     directory = tmp_path / "Show\x1b[31m"
     directory.mkdir()
     (directory / "Show - 01.mkv").touch()
@@ -1351,8 +1468,9 @@ def test_emitted_command_preserves_ansi_directory(tmp_path):
         str(directory.resolve()),
     ]
     assert result.stdout.count("\n") == 1
-    assert r"Show\x1b[31m" in result.stderr
-    assert "\x1b" not in result.stderr
+    assert result.stderr == ""
+    assert r"Show\x1b[31m" in fzf_input[0][1][0]
+    assert "\x1b[31m" not in fzf_input[0][1][0]
 
 
 @pytest.mark.parametrize(
@@ -1450,7 +1568,9 @@ def test_current_entry_controls_release_selection_filtering_and_renaming(
         assert (tmp_path / f"Show - {episode:02}.{expected.lower()}.ja.srt").is_file()
 
 
-def test_unparsed_release_command_replay_preserves_codec(tmp_path, monkeypatch):
+def test_unparsed_release_command_replay_preserves_codec(
+    tmp_path, monkeypatch, fzf_input: FzfCalls
+):
     for episode in (264, 265):
         (tmp_path / f"Show - {episode}.mkv").touch()
     first = subtitle("Show - 264 (CR 1920x1080 x264 AAC).srt")
@@ -1478,7 +1598,7 @@ def test_unparsed_release_command_replay_preserves_codec(tmp_path, monkeypatch):
     )
 
     assert search.exit_code == 0, search.stderr
-    assert search.stderr.count("Subtitle release:") == 1
+    assert len(fzf_input) == 2
     assert len(releases(shlex.split(search.stdout))) == 1
     assert not list(tmp_path.glob("*.srt"))
     assert not list(tmp_path.glob("*.ass"))
@@ -1501,7 +1621,7 @@ def test_unparsed_release_command_replay_preserves_codec(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("prefix", ["[Group] ", ""])
 def test_fullwidth_search_and_download_replay_preserves_raw_names(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prefix: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prefix: str, fzf_input: FzfCalls
 ) -> None:
     for episode in (1, 2):
         (tmp_path / f"水曜日の情事 ＃{episode:02}.mkv").touch()
@@ -1518,14 +1638,14 @@ def test_fullwidth_search_and_download_replay_preserves_raw_names(
 
     search = runner.invoke(
         cli.app,
-        ["search", str(tmp_path), "--no-anime"],
+        ["search", str(tmp_path)],
         input="1\n1\n",
         catch_exceptions=False,
     )
 
     assert search.exit_code == 0, search.stderr
-    assert client.searched == [("水曜日の情事", False)]
-    assert search.stderr.count("Subtitle release:") == 1
+    assert client.searched == [("水曜日の情事", True), ("水曜日の情事", False)]
+    assert len(fzf_input) == 2
     [pattern] = releases(shlex.split(search.stdout))
     if prefix:
         assert pattern == "Group"
@@ -1547,7 +1667,9 @@ def test_fullwidth_search_and_download_replay_preserves_raw_names(
     assert not (tmp_path / second.name.replace("＃", "#")).exists()
 
 
-def test_versioned_release_command_replay_preserves_dotted_codec(tmp_path, monkeypatch):
+def test_versioned_release_command_replay_preserves_dotted_codec(
+    tmp_path, monkeypatch, fzf_input: FzfCalls
+):
     (tmp_path / "Show - 264v2.mkv").touch()
     selected = subtitle("Show - 264v2 (CR 1920x1080 h.264 AAC).ass")
     wrong_codec = subtitle("Show - 264v2 (CR 1920x1080 h.265 AAC).srt")
@@ -1573,7 +1695,7 @@ def test_versioned_release_command_replay_preserves_dotted_codec(tmp_path, monke
     )
 
     assert search.exit_code == 0, search.stderr
-    assert f"2. {selected.name}" in search.stderr
+    assert fzf_input[1][1][1] == selected.name
     assert not list(tmp_path.glob("*.srt"))
     assert not list(tmp_path.glob("*.ass"))
 
@@ -1826,6 +1948,7 @@ def test_search_verbosity_never_reaches_the_command_payload(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / "Show - 01.mkv").touch()
+    (tmp_path / "Show - 02.mkv").touch()
     client = LoggingSearchClient([subtitle("[Group] Show - 01.srt")])
     monkeypatch.setenv("JIMAKU_API_KEY", "fixture-key")
     monkeypatch.setattr(cli, "JimakuClient", lambda **kwargs: client)
@@ -1837,7 +1960,7 @@ def test_search_verbosity_never_reaches_the_command_payload(
     )
 
     assert plain.exit_code == 0, plain.stderr
-    assert "listing fixture" not in plain.stderr
+    assert plain.stderr == ""
     assert "--quiet" not in plain.stdout and "--verbose" not in plain.stdout
     for args in (
         ["-v", "search", directory],
@@ -1850,7 +1973,14 @@ def test_search_verbosity_never_reaches_the_command_payload(
         assert result.exit_code == 0, result.stderr
         assert result.stdout == plain.stdout
         verbose = "-v" in args or "--verbose" in args
-        assert result.stderr.count("listing fixture") == (1 if verbose else 0)
+        if verbose:
+            assert result.stderr.splitlines() == [
+                "DEBUG jimaku_cli.api: listing fixture",
+                "DEBUG jimaku_cli.search: Choosing a release for Show - 01.mkv",
+                "DEBUG jimaku_cli.search: No subtitles for Show - 02.mkv",
+            ]
+        else:
+            assert result.stderr == ""
 
 
 @pytest.mark.parametrize("flag", ["-q", "-v"])

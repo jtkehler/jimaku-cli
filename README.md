@@ -63,16 +63,19 @@ jimaku download /path/to/series --id 123 --release Netflix --release NanakoRaws 
 
 ```sh
 jimaku search           # choose an entry and releases, then print a download command
-jimaku search --drama   # search live action instead of anime (alias for --no-anime)
 jimaku search -rsd      # shorthand for --rename --sync --download
 ```
 
-`search` queries jimaku.cc using the first video's parsed title and opens fzf to
-pick an entry. Starting with the first episode, you pick one or more releases, and
+`search` queries jimaku.cc for anime and live action using the first video's parsed
+title and opens fzf to pick an entry. Ctrl-R opens the full catalog, which also opens
+by itself when nothing matches.
+
+Starting with the first episode, you pick one or more releases, and
 `search` checks the remaining videos in order against that selection. It prompts
 again only if it reaches an episode with no match, letting you add a fallback
 release (or finish with what you have). Choosing multiple releases sets their
-priority order and does not enable `--all`.
+priority order and does not enable `--all`. Esc goes back one step. Ctrl-X finishes
+with your earlier picks, or accepts any release if there are none.
 
 By default, `search` only prints the `jimaku download` command to stdout. Passing
 `--download` also runs that download immediately (effectively `jimaku search | sh`,
@@ -126,7 +129,6 @@ Search-only options:
 
 - `--download` / `-d` / `--no-download`: run the download after printing the command
   (print-only by default).
-- `--anime` / `--no-anime` / `--drama`: search anime (default) or live action.
 
 Download-only options:
 
@@ -215,7 +217,6 @@ defaults.
 | Search option | Environment variable |
 | --- | --- |
 | `--download` / `-d` / `--no-download` | `JIMAKU_SEARCH_DOWNLOAD` |
-| `--anime` / `--no-anime` / `--drama` | `JIMAKU_SEARCH_ANIME` |
 | `--rename` / `-r` / `--no-rename` | `JIMAKU_SEARCH_RENAME` |
 | `--sync` / `-s` / `--no-sync` | `JIMAKU_SEARCH_SYNC` |
 | `--ffsubsync-args` | `JIMAKU_SEARCH_FFSUBSYNC_ARGS` |
