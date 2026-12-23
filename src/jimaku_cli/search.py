@@ -6,12 +6,12 @@ import re
 import shlex
 import subprocess
 import sys
+import sysconfig
 from itertools import zip_longest
 from pathlib import Path
 from typing import Annotated, Literal
 
 import typer
-from iterfzf import BUNDLED_EXECUTABLE
 
 from .api import TRANSFER_ERRORS, Entry, JimakuClient
 from .download import (
@@ -38,6 +38,11 @@ from .state import Quiet, State, Verbose
 
 logger = logging.getLogger(__name__)
 app = typer.Typer()
+
+# fzf-bin installs fzf beside `jimaku` and has no Python module that could locate it.
+FZF_EXECUTABLE = Path(
+    sysconfig.get_path("scripts"), "fzf.exe" if os.name == "nt" else "fzf"
+)
 
 # Capture only the episode digits, keeping season prefixes and revisions literal.
 EPISODE_DIGITS = re.compile(
@@ -376,11 +381,11 @@ def choose(
         if name not in {"FZF_DEFAULT_OPTS", "FZF_DEFAULT_OPTS_FILE"}
     }
     try:
-        # iterfzf's callable waits before reading stdout and can fill the result pipe.
-        # run() uses communicate() to drain it while fzf is still running.
+        # run() drains stdout while fzf is still running. Waiting for fzf to exit first
+        # would deadlock once a large multi-selection fills the result pipe.
         process = subprocess.run(
             [
-                str(BUNDLED_EXECUTABLE or "fzf"),
+                str(FZF_EXECUTABLE),
                 "--multi" if multi else "--no-multi",
                 "--sort",
                 f"--prompt={message}: ",

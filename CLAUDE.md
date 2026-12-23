@@ -100,12 +100,19 @@ in mark order and the filter text; an extra key returns no indices. Search needs
 terminal, but stdout can be redirected to save the command; `download` remains the unattended
 interface.
 
-`iterfzf` supplies its bundled fzf executable. Invoke it with `subprocess.run`, UTF-8 input,
-captured stdout, and inherited stderr so the UI stays out of the command payload. The iterfzf
-1.9.0.67.0 callable waits for fzf to exit before reading its result pipe: sufficiently large
-multi-selections deadlock when that pipe fills. `run()` drains the result while fzf runs instead;
-do not replace it with a wait-before-read wrapper. Supported wheels bundle fzf, with a system
-`fzf` fallback when the package has no bundled executable.
+`fzf-bin` installs the fzf executable in the environment's scripts directory, beside `jimaku`, and
+has no Python module. `search.py` builds the path from `sysconfig.get_path("scripts")` and runs only
+that executable: a system `fzf` on `PATH` is never used, and a missing executable is a launch error.
+This works in any virtual environment, including those of `uv tool`, `uvx` and `pipx`. It does not
+cover `uv run --with` or `pip install --user`, which put the executable in another directory. The
+minimum is 0.76.0, the first fzf that matches composed and decomposed kana (`ガンダム`) with each
+other. Its wheels need macOS 13, glibc 2.28 or musl 1.2; on other platforms the install compiles fzf
+with Go.
+
+Invoke it with `subprocess.run`, UTF-8 input, captured stdout, and inherited stderr so the UI stays
+out of the command payload. `run()` drains the result while fzf is still running. Do not replace it
+with a wrapper that waits before reading: a sufficiently large multi-selection fills the result pipe
+and deadlocks.
 
 Exclude `FZF_DEFAULT_OPTS` and `FZF_DEFAULT_OPTS_FILE` from the child's environment so shell
 defaults cannot auto-accept entries or change the result protocol. Leave the parent environment
@@ -462,7 +469,7 @@ log lines are escaped with `inline()`, because filenames and API labels are untr
 - **Commands and executables:** code-format `` `jimaku` ``, `` `search` ``, `` `download` ``,
   `` `jimaku search` ``, `` `jimaku download` ``, and `` `ffmpeg` ``.
 - **Third-party projects:** `uv`, `pipx`, `FFmpeg` (prose), `fzf`, `GuessIt`, `Anitopy`,
-  `ffsubsync`, `iterfzf`, `Typer`, `Rich`, and `Requests`.
+  `ffsubsync`, `fzf-bin`, `Typer`, `Rich`, and `Requests`.
 
 **Prose style.** Write plain, direct technical prose. Avoid promotional clichés, vague hedging,
 negative parallelisms, and filler. Do not use em dashes (`—`) in prose; use colons, semicolons,
@@ -571,8 +578,8 @@ leaked. Keep PTY waits bounded and clean up child processes on failure. Distingu
 fixture-based API tests from live metadata checks.
 
 Manage dependencies with `uv add`/`uv remove`, keep `uv.lock` synchronized, and check it with
-`uv lock --check`. Retain `iterfzf` for its executable and `ffsubsync` for lazy-loaded alignment,
-even though their use is not an ordinary top-level callable import. `rich` is declared because
+`uv lock --check`. Retain `fzf-bin` for its executable and `ffsubsync` for lazy-loaded alignment,
+even though neither has an ordinary top-level import. `rich` is declared because
 `output.py` imports it for the transient sync line; Typer and ffsubsync already install it. Fuzzy selection comes from fzf;
 search preferences use Typer's native `envvar` support and command quoting uses standard-library
 `shlex`, so neither a separate Python fuzzy matcher, a config-directory dependency, nor a TOML library is needed.

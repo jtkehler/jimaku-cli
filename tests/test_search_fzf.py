@@ -1,4 +1,4 @@
-"""Real bundled-fzf PTY tests; API responses are fixtures, never live requests.
+"""Real fzf PTY tests; API responses are fixtures, never live requests.
 
 Run with: uv run pytest -q tests/test_search_fzf.py
 The child gets an isolated HOME/config and an explicit fixture API key. Its
@@ -16,7 +16,9 @@ import struct
 import subprocess
 import sys
 import time
+import unicodedata
 from dataclasses import dataclass
+from importlib.metadata import files
 from pathlib import Path
 from types import TracebackType
 from typing import IO, TYPE_CHECKING, Self
@@ -32,8 +34,10 @@ pytestmark = pytest.mark.skipif(os.name != "posix", reason="requires a Unix PTY"
 
 TIMEOUT = 8.0
 ANSI_CSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
-FZF_STARTED = b"[real bundled fzf]"
+FZF_STARTED = b"[installed fzf]"
 BULK_ROWS = 13_000  # Their row numbers total 66,890 bytes, more than a 64 KiB pipe.
+COMPOSED = unicodedata.normalize("NFC", "ガンダム")
+DECOMPOSED = unicodedata.normalize("NFD", "ガンダム")
 
 
 def child_main(mode: str, directory: str) -> None:
@@ -42,11 +46,15 @@ def child_main(mode: str, directory: str) -> None:
         # Popen starts a new session; this makes fd 0 its controlling terminal.
         _ = fcntl.ioctl(sys.stdin.fileno(), termios.TIOCSCTTY, 0)
 
-    import iterfzf  # pyright: ignore[reportMissingTypeStubs]
     import typer
 
-    bundled = iterfzf.BUNDLED_EXECUTABLE
-    assert bundled is not None and bundled.is_file()
+    # The package's own record, independent of how search.py finds the executable.
+    [installed] = [
+        Path(file.locate()).resolve()
+        for file in files("fzf-bin") or []
+        if file.name == "fzf"
+    ]
+    assert installed.is_file()
 
     def audit(event: str, args: tuple[object, ...]) -> None:
         if event in {"socket.connect", "socket.connect_ex", "socket.getaddrinfo"}:
@@ -54,7 +62,7 @@ def child_main(mode: str, directory: str) -> None:
         if event == "subprocess.Popen":
             executable = args[0]
             assert isinstance(executable, str)
-            assert Path(executable).resolve() == bundled.resolve(), executable
+            assert Path(executable).resolve() == installed, executable
             print(FZF_STARTED.decode(), file=sys.stderr, flush=True)
 
     sys.addaudithook(audit)
@@ -129,8 +137,13 @@ def child_main(mode: str, directory: str) -> None:
         if mode.startswith("choose"):
             labels = ["Alpha 別の作品", "Beta 葬送のフリーレン", "Gamma 日本語"]
             options: tuple[str, ...] = ()
+            filter_text = ""
             if mode == "choose-collision":
                 labels = ["Show\n", r"Show\n"]
+            elif mode == "choose-composed":
+                labels[1], filter_text = COMPOSED, DECOMPOSED
+            elif mode == "choose-decomposed":
+                labels[1], filter_text = DECOMPOSED, COMPOSED
             elif mode == "choose-bulk":
                 labels = [f"Release {index}" for index in range(BULK_ROWS)]
                 options = ("--bind=ctrl-a:select-all",)
@@ -142,6 +155,7 @@ def child_main(mode: str, directory: str) -> None:
                     footer="Esc cancel",
                     multi=mode in {"choose-multi", "choose-bulk"},
                     options=options,
+                    filter_text=filter_text,
                 )
             except typer.Abort:
                 print("Aborted!", file=sys.stderr)
@@ -178,7 +192,7 @@ def isolated_environment(tmp_path: Path) -> dict[str, str]:
     return {
         "HOME": str(home),
         "XDG_CONFIG_HOME": str(home / ".config"),
-        "PATH": os.defpath,
+        "PATH": str(home),  # No system fzf: the picker must use the installed one.
         "TERM": "xterm-256color",
         "LANG": "C.UTF-8",
         "LC_ALL": "C.UTF-8",
@@ -258,8 +272,8 @@ class TerminalSession:
         _traceback: TracebackType | None,
     ) -> None:
         if self.process.poll() is None:
-            # Let iterfzf reap its child on assertion failures before resorting
-            # to killing the group; otherwise fzf could become an orphan zombie.
+            # Let search reap fzf on assertion failures before resorting to
+            # killing the group; otherwise fzf could become an orphan zombie.
             try:
                 _ = self.send(b"\x03")
                 deadline = time.monotonic() + 1
@@ -356,6 +370,19 @@ def test_choose_filters_japanese_and_returns_original_single_index(
         assert session.terminal.count(FZF_STARTED) == 1
         assert b"Fixture choice:" in session.terminal
         assert "葬送のフリーレン".encode() in session.terminal
+
+
+@pytest.mark.parametrize("mode", ["choose-composed", "choose-decomposed"])
+def test_choose_matches_composed_and_decomposed_japanese(
+    child_command: ChildCommand, mode: str
+) -> None:
+    # Each label is filtered by its other Unicode form. The filter is preset because
+    # typing the decomposed form briefly stops matching, before its second dakuten.
+    with start_session(child_command, mode) as session:
+        session.wait_for("1/3")
+        _ = session.send(b"\r")
+        assert session.finish() == 0, session.diagnostic()
+        assert session.stdout == b"[1]\n", session.diagnostic()
 
 
 def test_choose_multi_returns_mark_order_not_input_order(
