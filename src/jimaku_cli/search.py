@@ -176,8 +176,9 @@ def search(
     if sync and ffsubsync_args.strip():
         command.extend(["--ffsubsync-args", ffsubsync_args])
     # Preserve shell argument data; echo strips ANSI sequences on redirected stdout.
-    sys.stdout.write(shlex.join(command) + "\n")
+    print(shlex.join(command), flush=run_download)
     if run_download:
+        print(file=sys.stderr)
         download(
             ctx,
             entry_id=entry.id,

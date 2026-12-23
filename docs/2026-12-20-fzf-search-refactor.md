@@ -460,10 +460,12 @@ catalog are on screen. Remove both `typer.echo()` calls that print
 On a successful default run, fzf clears the pickers and the generated
 command is the only output left on screen. A failed search prints at least
 one `error:` line and no command. Cancelling prints only Typer's native
-abort message (`Aborted.` with Rich, `Aborted!` in plain text). Keep
-`sys.stdout.write(shlex.join(command) + "\n")` so redirected stdout preserves
-literal argument data. Leave `--download` reporting and the
-sync spinner unchanged.
+abort message (`Aborted.` with Rich, `Aborted!` in plain text). Write the
+command with `print(shlex.join(command), flush=run_download)` so redirected
+stdout preserves literal argument data and holds the command before a
+`--download` run starts. That run begins with a blank line on stderr, to
+separate its output from the command. Leave the rest of `--download` reporting
+and the sync spinner unchanged.
 
 A video can fail before the user goes back with Esc and finishes
 successfully, so `choose_releases()` cannot print its errors as it finds

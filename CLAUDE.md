@@ -145,7 +145,7 @@ a `--download` run through the shared state. Neither is ever written into the em
 **The emitted command is the payload, and it is the whole of stdout.** One formatted `jimaku
 download` invocation: the entry, the constructed release list, the pass-through options, absolute
 paths, correct POSIX shell quoting. Prompts, entry lists, progress, and download output belong on
-stderr. Preserve literal argument data in the payload with `sys.stdout.write`; Typer's echo can
+stderr. Preserve literal argument data in the payload with `print()`; Typer's echo can
 strip ANSI bytes on redirected stdout. A successful search prints no status lines; `--verbose`
 logs each video prompted for or skipped for lack of subtitles.
 
@@ -158,7 +158,8 @@ uv run jimaku search --no-download > download-subtitles.sh && uv run sh download
 An ordinary `search | sh` pipeline reports the consumer's status and can hide a setup failure.
 Do not replay or pipe a command emitted with `--download` unless a second download pass is intended.
 Failed or cancelled setup emits no command and starts no download. With `--download`, the command
-is emitted before downloading begins, and download failures propagate a nonzero exit.
+is emitted and flushed before downloading begins, a blank line on stderr separates it from the
+download's output, and download failures propagate a nonzero exit.
 Videos without subtitles are skipped silently, but setup where no video has any exits nonzero.
 Unreadable episode numbers are reported when the walk ends, and also exit nonzero.
 
