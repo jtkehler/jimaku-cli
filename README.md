@@ -23,8 +23,8 @@ have prebuilt wheels and must be compiled from source, which requires a C/C++
 compiler. To install without compiling, pass `--python 3.14` to `uv` or `pipx`
 (for example, `uv tool install --python 3.14 jimaku-cli`).
 
-The interactive picker bundles fzf on supported platforms, with a system `fzf`
-fallback. [FFmpeg](https://ffmpeg.org/download.html) is required only for `--sync`.
+fzf is bundled for the interactive picker. [FFmpeg](https://ffmpeg.org/download.html)
+is required only for `--sync`.
 
 ## Quick start
 
@@ -299,8 +299,8 @@ jimaku-cli builds on these open-source projects:
 - [ffsubsync](https://github.com/smacke/ffsubsync) (and
   [FFmpeg](https://ffmpeg.org/)) for subtitle timing synchronization.
 - [fzf](https://github.com/junegunn/fzf) (via
-  [iterfzf](https://github.com/dahlia/iterfzf)) for interactive entry and release
-  selection.
+  [fzf-bin](https://github.com/Bing-su/pip-binary-factory)) for interactive entry and
+  release selection.
 - [Typer](https://github.com/fastapi/typer),
   [Rich](https://github.com/Textualize/rich), and
   [Requests](https://github.com/psf/requests) for the CLI, terminal output, and

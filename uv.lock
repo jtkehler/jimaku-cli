@@ -324,6 +324,24 @@ wheels = [
 ]
 
 [[package]]
+name = "fzf-bin"
+version = "0.76.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/f1/38/733bb058a11814679ace57a248f41e021df65bb98488178ecf647487061b/fzf_bin-0.76.0.tar.gz", hash = "sha256:6c9af52dac4b628cfa0a7b48d5be2f0d36006930984026f929aa2c6f13977200", size = 525532, upload-time = "2026-12-16T04:22:26.302Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d9/d5/38d0fb96853f6cd32affa376b1348fa789e2a1529cddd6457805a666590c/fzf_bin-0.76.0-py3-none-android_33_arm64_v8a.whl", hash = "sha256:3201f8c68fe0fc9c9bb4a360d913191305c798a20091eb9f8788e43b2f90b6f3", size = 2208190, upload-time = "2026-12-16T04:22:08.924Z" },
+    { url = "https://files.pythonhosted.org/packages/64/ae/524bb5152918b1be3fea13e4014328ed0349d535bb734830f68295db62f7/fzf_bin-0.76.0-py3-none-macosx_13_0_arm64.whl", hash = "sha256:6c091e2e0639a34d7aea3028fe1f21d73c9cb2e33cc8ff77043721f0fc0e2adf", size = 2183298, upload-time = "2026-12-16T04:22:10.915Z" },
+    { url = "https://files.pythonhosted.org/packages/08/51/db02475bc7af9c46978392856b81e7fb532ceb04f6e3ae6e9a338e0af26f/fzf_bin-0.76.0-py3-none-macosx_13_0_x86_64.whl", hash = "sha256:d656dc9fc35ba4bd6078a426f4123626ed879976c348b6d9233e7f95a0b530f9", size = 2356336, upload-time = "2026-12-16T04:22:12.7Z" },
+    { url = "https://files.pythonhosted.org/packages/35/36/bcb7d003ad268b3b98d373a7baa8b70fc0189828cf8043998e7016378626/fzf_bin-0.76.0-py3-none-manylinux_2_28_aarch64.musllinux_1_2_aarch64.whl", hash = "sha256:d8dd44df60eb349e58f505da6e3be7f8e1fe6361d9385c3ddd4a08320914c918", size = 2121385, upload-time = "2026-12-16T04:22:14.199Z" },
+    { url = "https://files.pythonhosted.org/packages/ae/f0/7959389c690ba1461a576263c2ec79640b62a84e2bdb95a3b5aed8072d59/fzf_bin-0.76.0-py3-none-manylinux_2_28_ppc64le.musllinux_1_2_ppc64le.whl", hash = "sha256:f5ab5686b16b68b77802c1148a31f10f5b41b657d3ae16e6fbc2056aceb6c56b", size = 2158191, upload-time = "2026-12-16T04:22:15.744Z" },
+    { url = "https://files.pythonhosted.org/packages/0c/59/25139256d9dbc541b1ef764f22fade684697e41562b6edcb5e23aa9bbcb8/fzf_bin-0.76.0-py3-none-manylinux_2_28_riscv64.musllinux_1_2_riscv64.whl", hash = "sha256:d8df97bce09aa116f77c8cfdeb1a902274da29abe6016620587c39e346d8a2f4", size = 2193752, upload-time = "2026-12-16T04:22:17.418Z" },
+    { url = "https://files.pythonhosted.org/packages/66/65/9b9ba71bc1906deae3904b42e0a8e501e4ee4d505e0bde6ad1d5586748d3/fzf_bin-0.76.0-py3-none-manylinux_2_28_s390x.musllinux_1_2_s390x.whl", hash = "sha256:04f4f02e699b5fe329e84851fed27ca60471784725245faaa5eec092adeac73d", size = 2291265, upload-time = "2026-12-16T04:22:19.152Z" },
+    { url = "https://files.pythonhosted.org/packages/55/e9/39a4127ee6aa05ee9c59961ddfc22239a952db84d673e86df0e4839b5902/fzf_bin-0.76.0-py3-none-manylinux_2_28_x86_64.musllinux_1_2_x86_64.whl", hash = "sha256:24ef9e69fe47a4c691960ce01fbcdd32ade4835a4d3a2826b87d6a97742554a0", size = 2341891, upload-time = "2026-12-16T04:22:21.097Z" },
+    { url = "https://files.pythonhosted.org/packages/a1/45/442061bb236ff84818ebb6ce1edf4bf1a0ca5e6dca0060d76ee03a4eab96/fzf_bin-0.76.0-py3-none-win_amd64.whl", hash = "sha256:b7e4bd4eaefe2a7d57b05fef3bd85163b3b3c76b4d4db76a2bec5f0f8b1367a3", size = 2581255, upload-time = "2026-12-16T04:22:22.806Z" },
+    { url = "https://files.pythonhosted.org/packages/8f/ca/b7adc1339016416efc06fa279db58bed987a83a9eba89e7bcea4fc86a59f/fzf_bin-0.76.0-py3-none-win_arm64.whl", hash = "sha256:ee28b782dc9bd14612520c6b70a667bbf1e95a9bb8d440729cbd49f6b9508230", size = 2320001, upload-time = "2026-12-16T04:22:24.486Z" },
+]
+
+[[package]]
 name = "guessit"
 version = "4.5.5"
 source = { registry = "https://pypi.org/simple" }
@@ -356,30 +374,14 @@ wheels = [
 ]
 
 [[package]]
-name = "iterfzf"
-version = "1.9.0.67.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/4c/5a/d955b2ee27ffc7bf48fcb99201e071a39bc68aaa3c3daf4fd4e487b7d21d/iterfzf-1.9.0.67.0.tar.gz", hash = "sha256:9e9ddeba324a6bf7786f6033d1ed5030c2b36bce86ef63f9e76ecb84529e45ac", size = 1971623, upload-time = "2026-01-25T05:30:08.671Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/58/65/a39b5616f37159e45bb0a022b6f33b1de7c828a2862f0a1bdf9a1c33a8ff/iterfzf-1.9.0.67.0-py3-none-macosx_10_7_x86_64.macosx_10_9_x86_64.whl", hash = "sha256:a2f75b362f7b99587cc18e4f38d77371399a27050aa2cc77fd2d62e5d815325a", size = 1865329, upload-time = "2026-01-25T05:29:54.765Z" },
-    { url = "https://files.pythonhosted.org/packages/c6/15/5bed29959f6230003ff8a476a903f273c94e46bb57ee70422d36729af49d/iterfzf-1.9.0.67.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:2463c2001f2e2b2bf7acb5104783da7a5dfe2421e78f56a1c1ee47c7aab297de", size = 1737408, upload-time = "2026-01-25T05:29:56.765Z" },
-    { url = "https://files.pythonhosted.org/packages/7d/d1/97c18aaefdcd7a1bb205900e1685d6de02e26c1dda7442f4c34e23837d25/iterfzf-1.9.0.67.0-py3-none-manylinux_1_2_aarch64.manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:34173f018b7607817dcdc08d26162d972f4296d1b205478118ce0d44e1bf955d", size = 1671242, upload-time = "2026-01-25T05:29:58.747Z" },
-    { url = "https://files.pythonhosted.org/packages/b3/04/be83ea9b5340e4f9f14fd8ef8a42ecb4eb99ef05366673c33b734920b510/iterfzf-1.9.0.67.0-py3-none-manylinux_1_2_x86_64.manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:f84da7c420a2c7f4601d0f1c2390b09e06d4981e8c40a8e6f990e83de9871c95", size = 1800844, upload-time = "2026-01-25T05:30:00.521Z" },
-    { url = "https://files.pythonhosted.org/packages/be/b1/cdb5fb4ae54918b51360a52d56cbe00a037a9735623aca931014e480f382/iterfzf-1.9.0.67.0-py3-none-manylinux_2_17_ppc64le.manylinux2014_ppc64le.whl", hash = "sha256:4f0da141e49ef4e89f28dec367cc2e65f8bfd55c98bc5da27651127235b30dbd", size = 1679470, upload-time = "2026-01-25T05:30:02.535Z" },
-    { url = "https://files.pythonhosted.org/packages/a5/73/a76a5eee2de4a206f96053e282b6ee7434fab92aa55b729497d76ef8c4e9/iterfzf-1.9.0.67.0-py3-none-manylinux_2_17_s390x.manylinux2014_s390x.whl", hash = "sha256:c46d6b1c2d372e4940399d1952c0616fbdffc82577bb0b524494051484681507", size = 1779013, upload-time = "2026-01-25T05:30:03.844Z" },
-    { url = "https://files.pythonhosted.org/packages/7c/ac/a64707d03e1d4e55401535461b9248c91e834b19d8233f40e870495dd54d/iterfzf-1.9.0.67.0-py3-none-win_amd64.whl", hash = "sha256:7b4ad3cc6a2e395970be81fb913840ff482b6d9938ecec605e4a6fce9db936fb", size = 1976494, upload-time = "2026-01-25T05:30:05.202Z" },
-    { url = "https://files.pythonhosted.org/packages/bf/5f/4ceb4486a4ab699624be2caa8cdebdfce463ae5906e5511ce52bbcc8621d/iterfzf-1.9.0.67.0-py3-none-win_arm64.whl", hash = "sha256:8ef635f31ae30926a15da944bc8236a31805b7944d06875039998f74b52012cf", size = 1816915, upload-time = "2026-01-25T05:30:06.73Z" },
-]
-
-[[package]]
 name = "jimaku-cli"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "anitopy" },
     { name = "ffsubsync" },
+    { name = "fzf-bin" },
     { name = "guessit" },
-    { name = "iterfzf" },
     { name = "requests" },
     { name = "rich" },
     { name = "typer" },
@@ -396,8 +398,8 @@ dev = [
 requires-dist = [
     { name = "anitopy", specifier = ">=2.1.1" },
     { name = "ffsubsync", specifier = ">=0.5.1" },
+    { name = "fzf-bin", specifier = ">=0.76.0" },
     { name = "guessit", specifier = ">=4.4.0" },
-    { name = "iterfzf", specifier = ">=1.9.0.67.0" },
     { name = "requests", specifier = ">=2.34.2" },
     { name = "rich", specifier = ">=15.0.0" },
     { name = "typer", specifier = ">=0.27.1" },

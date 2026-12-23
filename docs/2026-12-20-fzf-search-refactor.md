@@ -645,10 +645,10 @@ title was truncated.
 
 ## Cycle title languages with Ctrl-T (deferred)
 
-Revisit this when the minimum supported `iterfzf` bundles fzf 0.70.0 or
-newer. The [locked version](../uv.lock), `iterfzf` 1.9.0.67.0, bundles
-fzf 0.67.0, which rejects the [`change-with-nth` action added in 0.70.0][cycle].
-Leave Ctrl-T out of this refactor.
+This refactor left Ctrl-T out because `iterfzf` 1.9.0.67.0 bundled fzf 0.67.0,
+which rejects the [`change-with-nth` action added in 0.70.0][cycle]. jimaku-cli
+now requires `fzf-bin>=0.76.0`, which accepts it. Add Ctrl-T in a separate
+change.
 
 In the entry picker, Ctrl-T would cycle the displayed and searchable title
 through romaji → Japanese → English → romaji. Use `entry.name` for missing

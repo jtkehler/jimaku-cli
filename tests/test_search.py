@@ -1147,16 +1147,19 @@ def test_fzf_launch_failure_is_reported_without_a_command(
 ) -> None:
     (tmp_path / "Show - 01.mkv").touch()
     client = SearchClient([subtitle("[Group] Show - 01.srt")])
+    executable = tmp_path / "fzf"
 
-    def unavailable(*_args: object, **_kwargs: object) -> str:
-        raise FileNotFoundError("fzf executable missing")
+    def unavailable(args: list[str], **_kwargs: object) -> str:
+        raise FileNotFoundError(f"{args[0]} missing")
 
+    monkeypatch.setattr("jimaku_cli.search.FZF_EXECUTABLE", executable)
     monkeypatch.setattr("jimaku_cli.search.subprocess.run", unavailable)
     result = CliRunner().invoke(app, [str(tmp_path), "--download"], obj=state(client))
 
     assert result.exit_code == 1
     assert result.stdout == ""
-    assert "error: could not run fzf: fzf executable missing" in result.stderr
+    # The environment's fzf is the only one tried, never a system fzf on PATH.
+    assert f"error: could not run fzf: {executable} missing" in result.stderr
     assert client.listed == []
 
 
