@@ -448,7 +448,7 @@ def test_ctrl_x_at_first_prompt_accepts_any_release_and_replays_the_same_downloa
     replay = runner.invoke(cli.app, command[1:], catch_exceptions=False)
     assert replay.exit_code == 0, replay.stderr
     assert saved == immediate
-    assert replay.stderr == result.stderr
+    assert result.stderr == "\n" + replay.stderr
 
 
 @pytest.mark.parametrize("download_all", [False, True])
@@ -1752,12 +1752,39 @@ def test_search_can_download_after_selecting_releases(
         "--drama",
     } & set(command)
     assert result.stdout.count("\n") == 1
-    assert result.stderr.splitlines()[-4:] == [
+    assert result.stderr.splitlines() == [
+        "",  # Separates the command from the download's output on a terminal.
         f"Show (https://jimaku.cc/entry/42) -> {tmp_path.name}/",
         "  downloaded  E01  [Group] Show - 01.srt",
         "",
         "1 downloaded",
     ]
+
+
+def test_command_is_flushed_before_the_download_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "Show - 01.mkv").touch()
+    client = SearchClient([subtitle("[Group] Show - 01.srt")])
+    flushed: list[str] = []
+
+    def save_subtitle(_url: str, destination: Path) -> None:
+        # The buffer holds only what has left the text layer, as a pipe would.
+        assert isinstance(sys.stdout.buffer, io.BytesIO)
+        flushed.append(sys.stdout.buffer.getvalue().decode())
+        _ = destination.write_bytes(b"fixture subtitle")
+
+    monkeypatch.setattr(client, "download_file", save_subtitle)
+    result = CliRunner().invoke(
+        app,
+        [str(tmp_path), "--download"],
+        obj=state(client),
+        input="1\n1\n",
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert flushed == [result.stdout]
 
 
 @pytest.mark.parametrize(
