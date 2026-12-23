@@ -1204,6 +1204,7 @@ def test_search_resolves_environment_preferences_on_each_invocation(
         "JIMAKU_SEARCH_PREFER_FORMAT": "ASS",
         "JIMAKU_SEARCH_ALL": "true",
         "JIMAKU_SEARCH_RENAME": "true",
+        "JIMAKU_SEARCH_RELEASE_TAG": "false",
         "JIMAKU_SEARCH_OVERWRITE": "true",
         "JIMAKU_SEARCH_SYNC": "true",
         "JIMAKU_SEARCH_DOWNLOAD": "true",
@@ -1228,7 +1229,11 @@ def test_search_resolves_environment_preferences_on_each_invocation(
         "AssGroup",
         "--prefer-format",
         "ass",
-        *(f"--{name}" for name in switches),
+        "--all",
+        "--rename",
+        "--no-release-tag",
+        "--overwrite",
+        "--sync",
     ]
     assert client.searched == [("Show", True), ("Show", False)]
     assert client.listed == [42]
@@ -1322,6 +1327,7 @@ def test_search_environment_and_cli_use_native_last_occurrence_precedence(
     [
         ("JIMAKU_SEARCH_PREFER_FORMAT", "zip", "--prefer-format"),
         ("JIMAKU_SEARCH_SYNC", "maybe", "--sync"),
+        ("JIMAKU_SEARCH_RELEASE_TAG", "maybe", "--release-tag"),
     ],
 )
 def test_invalid_search_environment_is_rejected_before_work(
@@ -1350,8 +1356,12 @@ def test_invalid_search_environment_is_rejected_before_work(
     assert list(tmp_path.iterdir()) == [video]
 
 
+@pytest.mark.parametrize(
+    "flag, emitted",
+    [("--release-tag", []), ("--no-release-tag", ["--no-release-tag"])],
+)
 def test_cli_options_override_invalid_search_environment(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: str, emitted: list[str]
 ) -> None:
     video = tmp_path / "Show - 01.mkv"
     video.touch()
@@ -1359,11 +1369,12 @@ def test_cli_options_override_invalid_search_environment(
     monkeypatch.setenv("JIMAKU_API_KEY", "fixture-key")
     monkeypatch.setattr(cli, "JimakuClient", lambda **kwargs: client)
     monkeypatch.setenv("JIMAKU_SEARCH_RENAME", "invalid")
+    monkeypatch.setenv("JIMAKU_SEARCH_RELEASE_TAG", "invalid")
     monkeypatch.setenv("JIMAKU_SEARCH_PREFER_FORMAT", "zip")
 
     result = CliRunner().invoke(
         cli.app,
-        ["search", str(tmp_path), "--rename", "--prefer-format", "SRT"],
+        ["search", str(tmp_path), "--rename", flag, "--prefer-format", "SRT"],
         input="1\n1\n",
         catch_exceptions=False,
     )
@@ -1378,6 +1389,7 @@ def test_cli_options_override_invalid_search_environment(
         "--release",
         "Group",
         "--rename",
+        *emitted,
     ]
     assert list(tmp_path.iterdir()) == [video]
 
@@ -1964,6 +1976,103 @@ def test_ffsubsync_args_are_omitted_when_blank_or_not_syncing(
         "Group",
         *expected,
     ]
+
+
+@pytest.mark.parametrize(
+    ("env", "flags", "expected"),
+    [
+        ("false", [], []),
+        ("false", ["--no-rename", "--no-release-tag"], []),
+        ("false", ["--rename"], ["--rename", "--no-release-tag"]),
+        ("false", ["--rename", "--release-tag"], ["--rename"]),
+        ("", ["--rename"], ["--rename"]),  # Empty means unset, not false.
+    ],
+)
+def test_release_tag_is_omitted_when_on_or_not_renaming(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: str,
+    flags: list[str],
+    expected: list[str],
+) -> None:
+    (tmp_path / "Show - 01.mkv").touch()
+    client = SearchClient([subtitle("[Group] Show - 01.srt")])
+    monkeypatch.setenv("JIMAKU_SEARCH_RELEASE_TAG", env)
+
+    result = CliRunner().invoke(
+        app,
+        [str(tmp_path), *flags],
+        obj=state(client),
+        input="1\n1\n",
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert shlex.split(result.stdout) == [
+        "jimaku",
+        "download",
+        str(tmp_path.resolve()),
+        "--id",
+        "42",
+        "--release",
+        "Group",
+        *expected,
+    ]
+
+
+@pytest.mark.parametrize("flags, env", [(["--no-release-tag"], ""), ([], "false")])
+def test_untagged_rename_is_the_same_when_run_directly_or_replayed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flags: list[str], env: str
+) -> None:
+    (tmp_path / "Show - 01.mkv").touch()
+    client = SearchClient([subtitle("[Group] Show - 01.srt")])
+    saved: list[str] = []
+
+    def make_client(**_kwargs: object) -> SearchClient:
+        return client
+
+    def save_subtitle(_url: str, dest: Path) -> None:
+        saved.append(dest.name)  # Left unwritten, so the replay does not skip it.
+
+    monkeypatch.setenv("JIMAKU_API_KEY", "fixture-key")
+    monkeypatch.setenv("JIMAKU_SEARCH_RELEASE_TAG", env)
+    monkeypatch.setattr(cli, "JimakuClient", make_client)
+    monkeypatch.setattr(client, "download_file", save_subtitle)
+    runner = CliRunner()
+    search = runner.invoke(
+        cli.app,
+        ["search", str(tmp_path), "--rename", "--download", *flags],
+        input="1\n1\n",
+        catch_exceptions=False,
+    )
+
+    assert search.exit_code == 0, search.stderr
+    # Only search reads the variable, so a bad value cannot reach the replay.
+    monkeypatch.setenv("JIMAKU_SEARCH_RELEASE_TAG", "invalid")
+    replay = runner.invoke(
+        cli.app, shlex.split(search.stdout)[1:], catch_exceptions=False
+    )
+
+    assert replay.exit_code == 0, replay.stderr
+    assert saved == ["Show - 01.ja.srt"] * 2
+
+
+@pytest.mark.parametrize("command", ["search", "download"])
+def test_help_lists_release_tag_beneath_rename(command: str) -> None:
+    # Wide enough to keep each option on one line, its variable's name uncropped.
+    result = CliRunner().invoke(
+        cli.app,
+        [command, "--help"],
+        env={"JIMAKU_API_KEY": "fixture-key", "COLUMNS": "300"},
+    )
+
+    assert result.exit_code == 0, result.stderr
+    lines = result.stdout.splitlines()
+    [rename] = [i for i, line in enumerate(lines) if "--no-rename" in line]
+    row = lines[rename + 1]
+    assert "--release-tag " in row and "--no-release-tag " in row
+    assert "Add a release suffix to renamed filenames; ignored without --rename." in row
+    assert ("JIMAKU_SEARCH_RELEASE_TAG" in row) == (command == "search")
 
 
 class LoggingSearchClient(SearchClient):

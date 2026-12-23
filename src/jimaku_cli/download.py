@@ -23,6 +23,7 @@ DEFAULT_RELEASE: list[str] = []
 DEFAULT_PREFER_FORMAT = "srt"
 DEFAULT_DOWNLOAD_ALL = False
 DEFAULT_RENAME = False
+DEFAULT_RELEASE_TAG = True
 DEFAULT_OVERWRITE = False
 DEFAULT_SYNC = False
 DEFAULT_FFSUBSYNC_ARGS = ""
@@ -56,6 +57,12 @@ def download(
             help="Rename subtitles to match their video files.",
         ),
     ] = DEFAULT_RENAME,
+    release_tag: Annotated[
+        bool,
+        typer.Option(
+            help="Add a release suffix to renamed filenames; ignored without --rename.",
+        ),
+    ] = DEFAULT_RELEASE_TAG,
     sync: Annotated[
         bool,
         typer.Option(
@@ -166,7 +173,11 @@ def download(
         for file in to_download:
             output_filename = file.name
             if rename:
-                provider = parse_release(file.name, movie=listing.movie)
+                provider = (
+                    parse_release(file.name, movie=listing.movie)
+                    if release_tag
+                    else None
+                )
                 output_filename = output_name(video, file.name, provider)
             output_path = directory / output_filename
             # Normalize before both skip detection and processing; ffsubsync
@@ -266,7 +277,7 @@ def filter_release(
 
 
 def output_name(video: Path, remote_name: str, provider: str | None) -> str:
-    """Sidecar filename: the video's stem, then the provider, then the language.
+    """Sidecar filename: the video's stem, an optional provider, then the language.
 
     Language goes last because media servers scan suffix tokens right-to-left and
     take the first one that resolves as a language.

@@ -18,8 +18,8 @@ Root help summarizes the tool as `"Download Japanese subtitles from jimaku.cc."`
 `search` before `download` (workflow order via `app.add_typer` registration order, which also sets
 shell-completion order). Both subcommands keep their options in a single flat "Options" panel
 ordered by relevance: required or command-specific options first, then everyday file-handling
-options with dependent modifiers paired directly beneath their parent (`--sync` then
-`--ffsubsync-args`), then less common selection tweaks.
+options with dependent modifiers paired directly beneath their parent (`--rename` then
+`--release-tag`, `--sync` then `--ffsubsync-args`), then less common selection tweaks.
 
 The root command and both subcommands accept `--help` / `-h`. The root command alone accepts
 `--version`, which prints `jimaku-cli <version>` and exits 0. It has no short form (`-V` is one
@@ -49,6 +49,7 @@ already have a subtitle are left alone. Non-interactive and safe to re-run.
 | `--id N` | Jimaku entry ID (required). |
 | `--release PATTERN` | Repeatable in priority order. Matched case-insensitively against the parsed release group or streaming service in the remote filename (after NFKC normalization), or prefix with `'re:'` for a filename regex. Omit to accept any release. |
 | `--rename` / `-r` | Rename subtitles to match their video files. Off by default, which keeps the remote filename apart from lowercasing its extension. |
+| `--release-tag` / `--no-release-tag` | Add a release suffix to renamed filenames. On by default; ignored without `--rename`. `--no-release-tag` writes `<video stem>.ja.<ext>`, so with `--all` only the best match in each format is saved. |
 | `--sync` / `-s` | Sync subtitle timing to the video with ffsubsync and ffsubsync's own quality gate. |
 | `--ffsubsync-args ARGS` | One quoted string of extra ffsubsync options, split with `shlex.split()` (never run by a shell) and appended after jimaku-cli's own video, input and output operands and its gate flag, so the user's options win. Ignored without `--sync`. Not validated: the user is responsible for what it contains. |
 | `--overwrite` | Overwrite existing output files instead of skipping them. |
@@ -130,13 +131,16 @@ applies to titles only: episode parsing still uses Anitopy with a GuessIt fallba
 releases still use GuessIt's group/service fields.
 
 **`search` takes no `--release`; it produces one.** It does take the shared handling options
-(`--rename` / `-r`, `--sync` / `-s`, `--ffsubsync-args`, `--overwrite`, `--prefer-format`, `--all`),
-including their negative boolean forms, in the same order and with the same help text as `download`.
+(`--rename` / `-r`, `--release-tag`, `--sync` / `-s`, `--ffsubsync-args`, `--overwrite`,
+`--prefer-format`, `--all`), including their negative boolean forms, in the same order and with the
+same help text as `download`.
 Only nondefault resolved preferences are recorded in the command: compare against the shared
 `DEFAULT_*` constants in `download.py`, emitting a positive or negative flag only when a boolean
-differs from its default. Currently this omits `srt` and false handling settings; a nonblank
-`--ffsubsync-args` string is emitted as given when sync is on, and omitted otherwise. Immediate
-execution still passes every resolved setting directly to `download`, including false values.
+differs from its default. Currently this omits `srt`, `--release-tag` when true and the other
+handling booleans when false. A modifier is emitted only with its parent: `--no-release-tag`
+directly after `--rename`, and a nonblank `--ffsubsync-args` string, as given, when sync is on.
+Immediate execution still passes every resolved setting directly to `download`, including false
+values.
 Selecting a file chooses its release, not an exact file or extension; `--prefer-format` controls
 ranking within that release.
 
@@ -179,8 +183,8 @@ how to set it and exits nonzero. No config file or other credential source is co
 there is no `config` command.
 
 Each search option declares its own native `typer.Option(envvar=...)`: `JIMAKU_SEARCH_DOWNLOAD`,
-`JIMAKU_SEARCH_RENAME`, `JIMAKU_SEARCH_SYNC`, `JIMAKU_SEARCH_FFSUBSYNC_ARGS`,
-`JIMAKU_SEARCH_OVERWRITE`, `JIMAKU_SEARCH_PREFER_FORMAT`, and
+`JIMAKU_SEARCH_RENAME`, `JIMAKU_SEARCH_RELEASE_TAG`, `JIMAKU_SEARCH_SYNC`,
+`JIMAKU_SEARCH_FFSUBSYNC_ARGS`, `JIMAKU_SEARCH_OVERWRITE`, `JIMAKU_SEARCH_PREFER_FORMAT`, and
 `JIMAKU_SEARCH_ALL`. Typer reads values on each invocation. Explicit command-line options
 take precedence over environment values, which take precedence over built-in defaults. Unset
 or empty variables use defaults. Native boolean and format conversion applies. The ffsubsync
@@ -202,7 +206,8 @@ verbosity is global and has none.
 Search imports the shared handling defaults; command emission compares resolved
 values against those same constants, including emitting negative flags for false overrides of
 true defaults. The matcher's format default uses the same constant. Search defaults to
-print-only. Download defaults currently prefer `srt` with all handling booleans false.
+print-only. Download defaults currently prefer `srt`, with `--release-tag` true and the other
+handling booleans false.
 
 Download reads neither search preferences nor config files: its built-in defaults and explicit
 arguments are the entire handling contract. A generated command captures nondefault resolved
@@ -262,7 +267,7 @@ OVA can still use the whole listing.
 Pass `listing.movie` through release selection, filtering and renaming. `parse_release` uses
 the group first, then the streaming service. Keep exact identities such as `Amazon` and
 `Amazon Prime` distinct. Regex-only and unfiltered downloads skip release lookup unless
-`--rename` needs the provider.
+`--rename` with `--release-tag` needs the provider.
 
 Absolute and per-season numbering meet through Jimaku's anime-relations rules, applied as the
 server applies them: to each file's range, never to the video's number. A local `- 01` matches a
@@ -313,8 +318,9 @@ tokens.
 uploads. Candidates are restricted by extension.
 
 **Output naming: the language tag goes last.** When `--rename` is on, a sidecar is the video's
-stem, then the release, then the language. Media servers scan suffix tokens right-to-left and take
-the first that resolves as a language, so anything after the language tag breaks detection.
+stem, then the release, then the language; `--no-release-tag` leaves the release out. Media servers
+scan suffix tokens right-to-left and take the first that resolves as a language, so anything after
+the language tag breaks detection.
 Release labels must never be two-letter abbreviations that collide with a language code or a
 disposition flag: `cr` is a valid language code, and `hi`, `cc`, and `sdh` are hearing-impaired
 flags. A colliding label produces a silently mislabeled track.
@@ -325,7 +331,9 @@ stays within one filename. Keep the normalized provider for release matching.
 **Skip-existing is by output path.** An episode is done if the file that would be written is
 already there. `--overwrite` overwrites existing output files instead of skipping them. A changed
 release label can give `--rename` a new path and trigger a download even when an older sidecar
-exists. `v2` re-releases are invisible to this check, which is accepted for now.
+exists. With `--no-release-tag` the path holds no release, so a higher-priority release that appears
+after an episode's first download is skipped. `v2` re-releases are invisible to this check, which is
+accepted for now.
 
 **Downloads are atomic.** A run killed partway through must not leave a truncated subtitle behind,
 since a truncated file counts as an existing subtitle and would be skipped forever after. A
@@ -485,15 +493,16 @@ syntax (such as backticks) in terminal help strings; write `'re:'`, not `` `re:`
 that triggers 80-column Rich/Typer word truncation (for example, long hyphenated adverbs or long
 quoted examples in option help). The positional `directory` argument help includes the action
 (`"Directory of video files to subtitle."`) and matches identically in `search` and `download`.
-All shared options (`--rename`, `--sync`, `--ffsubsync-args`, `--overwrite`, `--prefer-format`,
-`--all`) must keep identical wording and order across `download.py`, `search.py`, and `README.md`.
+All shared options (`--rename`, `--release-tag`, `--sync`, `--ffsubsync-args`, `--overwrite`,
+`--prefer-format`, `--all`) must keep identical wording and order across `download.py`, `search.py`,
+and `README.md`.
 
 **`README.md` conventions.** Organize the README from first run to reference (progressive
 disclosure): `Installation` (`uv` and `pipx` in separate code blocks linked to their official
 sites, with no PyPI link), `Quick start` (API key persistence in `~/.bashrc`/`~/.zshrc` and fish
 `set -Ux`, current-directory and explicit-path `search` examples, and cron reuse linking to
 `Scripts and cron`), `Usage` (`Interactive search`, `Downloading and matching`, `Options`,
-`Syncing`, `Output`), `Search environment variables`, `Scripts and cron`, `Development`,
+`Renaming`, `Syncing`, `Output`), `Search environment variables`, `Scripts and cron`, `Development`,
 `Acknowledgements` (direct open-source dependencies only), and `License`.
 
 - Omit `.` in `jimaku search` examples targeting the current directory; keep explicit directory

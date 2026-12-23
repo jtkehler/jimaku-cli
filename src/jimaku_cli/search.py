@@ -19,6 +19,7 @@ from .download import (
     DEFAULT_FFSUBSYNC_ARGS,
     DEFAULT_OVERWRITE,
     DEFAULT_PREFER_FORMAT,
+    DEFAULT_RELEASE_TAG,
     DEFAULT_RENAME,
     DEFAULT_SYNC,
     VIDEO_EXTS,
@@ -82,6 +83,13 @@ def search(
             help="Rename subtitles to match their video files.",
         ),
     ] = DEFAULT_RENAME,
+    release_tag: Annotated[
+        bool,
+        typer.Option(
+            envvar="JIMAKU_SEARCH_RELEASE_TAG",
+            help="Add a release suffix to renamed filenames; ignored without --rename.",
+        ),
+    ] = DEFAULT_RELEASE_TAG,
     sync: Annotated[
         bool,
         typer.Option(
@@ -173,6 +181,7 @@ def search(
     for name, enabled, default in (
         ("all", download_all, DEFAULT_DOWNLOAD_ALL),
         ("rename", rename, DEFAULT_RENAME),
+        *([("release-tag", release_tag, DEFAULT_RELEASE_TAG)] if rename else []),
         ("overwrite", overwrite, DEFAULT_OVERWRITE),
         ("sync", sync, DEFAULT_SYNC),
     ):
@@ -192,6 +201,7 @@ def search(
             prefer_format=prefer_format,
             download_all=download_all,
             rename=rename,
+            release_tag=release_tag,
             overwrite=overwrite,
             sync=sync,
             ffsubsync_args=ffsubsync_args,

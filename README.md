@@ -57,6 +57,9 @@ manually or from cron as new episodes arrive (existing subtitles are skipped; se
 jimaku download /path/to/series --id 123 --release Netflix --release NanakoRaws --rename
 ```
 
+In mpv, set `sub-auto=fuzzy` in `mpv.conf` to auto-load renamed subtitles with a
+release suffix, or pass `--no-release-tag` (see [Renaming](#renaming)).
+
 ## Usage
 
 ### Interactive search
@@ -111,10 +114,12 @@ output-collision limitations.
 
 ### Options
 
-Options shared by `search` and `download` (all booleans default to false):
+Options shared by `search` and `download` (booleans default to false unless noted):
 
-- `--rename` / `-r` / `--no-rename`: rename subtitles to match their video filename,
-  adding the release and `.ja` tag (for example, `Show - 01.netflix.ja.srt`).
+- `--rename` / `-r` / `--no-rename`: rename subtitles to match their video files
+  (see [Renaming](#renaming)).
+- `--release-tag` / `--no-release-tag`: add a release suffix to renamed filenames
+  (on by default); ignored without `--rename`.
 - `--sync` / `-s` / `--no-sync`: synchronize timing to the video with ffsubsync
   (see [Syncing](#syncing)).
 - `--ffsubsync-args`: extra ffsubsync options as one quoted string; ignored without
@@ -143,11 +148,28 @@ or `jimaku download ... -q`):
 - `--verbose` / `-v`: add diagnostic log lines; cannot be combined with `--quiet`.
 
 `search` accepts `-q` and `-v`, passes them on to a `--download` run, and never
-writes them into the command it prints. Explicit negative flags override enabled
+writes them into the command it prints. Explicit CLI flags override
 [search environment variables](#search-environment-variables).
 
 Run `jimaku --help`, `jimaku search --help`, or `jimaku download --help` for full
 details, or `jimaku --version` for the installed version.
+
+### Renaming
+
+`--rename` names each subtitle after its video file with a release suffix and `.ja`
+language tag (for example, `Show - 01.netflix.ja.srt`, or `Show - 01.ja.srt` when no
+release is parsed). Keeping `.ja` last works out of the box with Jellyfin (which
+detects Japanese and uses the release suffix as the track title). In mpv,
+auto-loading files with a release suffix requires `sub-auto=fuzzy` in `mpv.conf`
+(the default `sub-auto=exact` skips them).
+
+The release suffix keeps releases in separate files, so a higher-priority release
+appearing later still downloads alongside an earlier fallback and `--all` can save
+multiple releases per episode. Pass `--no-release-tag` to omit the suffix and write
+`Show - 01.ja.srt`, which mpv auto-loads by default. Releases in the same format
+then share one filename: an existing subtitle is skipped even if a higher-priority
+release appears later (unless `--overwrite` is set), and `--all` keeps only the best
+match in each format.
 
 ### Syncing
 
@@ -218,6 +240,7 @@ defaults.
 | --- | --- |
 | `--download` / `-d` / `--no-download` | `JIMAKU_SEARCH_DOWNLOAD` |
 | `--rename` / `-r` / `--no-rename` | `JIMAKU_SEARCH_RENAME` |
+| `--release-tag` / `--no-release-tag` | `JIMAKU_SEARCH_RELEASE_TAG` |
 | `--sync` / `-s` / `--no-sync` | `JIMAKU_SEARCH_SYNC` |
 | `--ffsubsync-args` | `JIMAKU_SEARCH_FFSUBSYNC_ARGS` |
 | `--overwrite` / `--no-overwrite` | `JIMAKU_SEARCH_OVERWRITE` |
@@ -243,6 +266,10 @@ jimaku search --no-sync
 - **Value formats:** Booleans accept `true`, `1`, `yes`, or `on`, and `false`, `0`,
   `no`, or `off`, case-insensitively. Format values are `srt`, `ass`, `ssa`, `vtt`,
   or `sub` (for example, `JIMAKU_SEARCH_PREFER_FORMAT=ass`), also case-insensitively.
+- **`JIMAKU_SEARCH_RELEASE_TAG`:** Applies only when rename is on, through
+  `JIMAKU_SEARCH_RENAME=true` or `--rename`. Set it to `false` to omit the release
+  suffix (for example, `Show - 01.ja.srt`), and pass `--release-tag` to include it
+  for one invocation.
 - **`JIMAKU_SEARCH_FFSUBSYNC_ARGS`:** Takes an option string such as
   `--reference-stream s:1` and applies only when sync is on, through
   `JIMAKU_SEARCH_SYNC=true` or `--sync`. Pass `--ffsubsync-args ''` to clear it for
