@@ -113,6 +113,10 @@ def releases(command: list[str]) -> list[str]:
     return [command[i + 1] for i, arg in enumerate(command) if arg == "--release"]
 
 
+def formats(command: list[str]) -> list[str]:
+    return [command[i + 1] for i, arg in enumerate(command) if arg == "--format"]
+
+
 @pytest.mark.parametrize("choice, entry_id", [(2, 4450), (4, 5728)])
 def test_search_distinguishes_same_name_entries(
     tmp_path: Path, fzf_input: FzfCalls, choice: int, entry_id: int
@@ -203,7 +207,7 @@ def test_search_selects_multiple_releases_in_mark_order(
         [
             subtitle("[Alpha] Show - 01.srt"),
             subtitle("[Beta] Show - 01.srt"),
-            subtitle("[Beta] Show - 02.ass"),
+            subtitle("[Beta] Show - 02.srt"),
             subtitle("[Gamma] Show - 03.srt"),
         ]
     )
@@ -219,6 +223,157 @@ def test_search_selects_multiple_releases_in_mark_order(
     assert result.stderr == ""
     assert client.listed == [42]
     assert result.stdout.count("\n") == 1
+
+
+def test_search_records_formats_in_mark_order(
+    tmp_path: Path, fzf_input: FzfCalls
+) -> None:
+    for episode in (1, 2):
+        (tmp_path / f"Show - {episode:02}.mkv").touch()
+    client = SearchClient(
+        [
+            subtitle("[Alpha] Show - 01.srt"),
+            subtitle("[Alpha] Show - 01.zip"),
+            subtitle("[Beta] Show - 01.ASS"),
+            subtitle("[Beta] Show - 01.vtt"),
+            subtitle("[Alpha] Show - 02.ass"),
+        ]
+    )
+
+    result = CliRunner().invoke(
+        app,
+        [str(tmp_path), "--rename"],
+        obj=state(client),
+        input="1\n2 1\n",
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0, result.stderr
+    # Any picked release in any picked format covers the second episode.
+    [_, (_, rows)] = fzf_input
+    assert rows == [
+        "[Alpha] Show - 01.srt",
+        "[Beta] Show - 01.ASS",
+        "[Beta] Show - 01.vtt",
+    ]
+    assert shlex.split(result.stdout)[5:] == [
+        "--release",
+        "Beta",
+        "--release",
+        "Alpha",
+        "--format",
+        "ass",
+        "--format",
+        "srt",
+        "--rename",
+    ]
+
+
+def test_a_picked_release_in_another_format_prompts_again(
+    tmp_path: Path, fzf_input: FzfCalls
+) -> None:
+    for episode in (1, 2, 3):
+        (tmp_path / f"Show - {episode:02}.mkv").touch()
+    client = SearchClient(
+        [
+            subtitle("[Group] Show - 01.srt"),
+            subtitle("[Group] Show - 02.ass"),
+            subtitle("[Other] Show - 02.srt"),
+            subtitle("[Group] Show - 03.ass"),
+        ]
+    )
+
+    result = CliRunner().invoke(
+        app,
+        [str(tmp_path)],
+        obj=state(client),
+        input="1\n1\n1\n",
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0, result.stderr
+    [_, _, (args, rows)] = fzf_input  # The third episode is covered by then.
+    assert rows == ["[Group] Show - 02.ass", "[Other] Show - 02.srt"]
+    assert "--header=E02 - Show" in args
+    [footer] = [arg for arg in args if arg.startswith("--footer=")]
+    assert footer.endswith("Ctrl-X: finish (Group)")
+    command = shlex.split(result.stdout)
+    assert releases(command) == ["Group"]
+    assert formats(command) == ["srt", "ass"]
+
+
+@pytest.mark.parametrize(
+    "flags, expected",
+    [
+        ([], ["[Beta] Show - 01.ass", "[Alpha] Show - 02.srt"]),
+        (
+            ["--all"],
+            [
+                "[Beta] Show - 01.ass",
+                "[Beta] Show - 01.srt",
+                "[Alpha] Show - 01.srt",
+                "[Alpha] Show - 02.srt",
+            ],
+        ),
+    ],
+)
+def test_picked_formats_are_the_same_when_run_directly_or_replayed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    flags: list[str],
+    expected: list[str],
+) -> None:
+    for episode in (1, 2):
+        (tmp_path / f"Show - {episode:02}.mkv").touch()
+    files = [
+        subtitle("[Alpha] Show - 01.srt"),
+        subtitle("[Beta] Show - 01.ass"),
+        subtitle("[Beta] Show - 01.srt"),
+        subtitle("[Beta] Show - 01.vtt"),
+        subtitle("[Alpha] Show - 02.srt"),
+        subtitle("[Beta] Show - 02.vtt"),
+    ]
+    client = SearchClient(files)
+    saved: list[str] = []
+
+    def make_client(**_kwargs: object) -> SearchClient:
+        return client
+
+    def save_subtitle(_url: str, dest: Path) -> None:
+        saved.append(dest.name)  # Left unwritten, so the replay does not skip it.
+
+    monkeypatch.setenv("JIMAKU_API_KEY", "fixture-key")
+    monkeypatch.setattr(cli, "JimakuClient", make_client)
+    monkeypatch.setattr(client, "download_file", save_subtitle)
+    runner = CliRunner()
+    search = runner.invoke(
+        cli.app,
+        ["search", str(tmp_path), "--download", *flags],
+        input="1\n2 1\n",
+        catch_exceptions=False,
+    )
+
+    assert search.exit_code == 0, search.stderr
+    assert saved == expected
+    saved.clear()
+    replay = runner.invoke(
+        cli.app, shlex.split(search.stdout)[1:], catch_exceptions=False
+    )
+    assert replay.exit_code == 0, replay.stderr
+    assert saved == expected
+
+
+def test_the_removed_format_variable_is_ignored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "Show - 01.mkv").touch()
+    client = SearchClient([subtitle("[Group] Show - 01.srt")])
+    monkeypatch.setenv("JIMAKU_SEARCH_PREFER_FORMAT", "zip")
+
+    result = CliRunner().invoke(app, [str(tmp_path)], obj=state(client), input="1\n1\n")
+
+    assert result.exit_code == 0, result.stderr
+    assert formats(shlex.split(result.stdout)) == ["srt"]
 
 
 def test_esc_undoes_a_whole_prompt_and_rechecks_covered_episodes(
@@ -289,7 +444,9 @@ def test_esc_preserves_earlier_priorities_after_duplicate_patterns(
     )
 
     assert result.exit_code == 0, result.stderr
-    assert releases(shlex.split(result.stdout)) == ["Beta", "Alpha"]
+    command = shlex.split(result.stdout)
+    assert releases(command) == ["Beta", "Alpha"]
+    assert formats(command) == ["srt"]  # Esc also dropped the second prompt's ass.
     assert client.listed == [42]
 
 
@@ -372,7 +529,8 @@ def test_esc_restores_only_errors_from_before_the_previous_prompt(
         assert result.stdout == ""
     else:
         assert result.exit_code == 0, result.stderr
-        assert releases(shlex.split(result.stdout)) == []
+        command = shlex.split(result.stdout)
+        assert releases(command) == formats(command) == []
 
 
 def test_ctrl_x_finishes_with_earlier_releases(tmp_path: Path) -> None:
@@ -400,10 +558,7 @@ def test_ctrl_x_finishes_with_earlier_releases(tmp_path: Path) -> None:
     assert client.listed == [42]
 
 
-@pytest.mark.parametrize(
-    "flags, expected",
-    [([], [1, 3]), (["--prefer-format", "ass"], [2, 3]), (["--all"], [0, 1, 2, 3])],
-)
+@pytest.mark.parametrize("flags, expected", [([], [2, 3]), (["--all"], [0, 1, 2, 3])])
 def test_ctrl_x_at_first_prompt_accepts_any_release_and_replays_the_same_download(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -441,7 +596,7 @@ def test_ctrl_x_at_first_prompt_accepts_any_release_and_replays_the_same_downloa
 
     assert result.exit_code == 0, result.stderr
     command = shlex.split(result.stdout)
-    assert "--release" not in command
+    assert "--release" not in command and "--format" not in command
     assert sorted(saved) == [files[i].url for i in expected]
     immediate = saved.copy()
     saved.clear()
@@ -483,15 +638,15 @@ def test_multi_selection_deduplicates_releases_and_replays_download(
             "--no-overwrite",
             "--no-sync",
         ],
-        input="1\n2 3 1\n",
+        input="1\n3 1 2\n",
     )
 
     assert search.exit_code == 0, search.stderr
-    assert releases(shlex.split(search.stdout)) == ["Beta", "Alpha"]
+    command = shlex.split(search.stdout)
+    assert releases(command) == ["Beta", "Alpha"]
+    assert formats(command) == ["srt", "ass"]
     monkeypatch.setattr(client, "download_file", save_subtitle)
-    downloaded = runner.invoke(
-        cli.app, shlex.split(search.stdout)[1:], catch_exceptions=False
-    )
+    downloaded = runner.invoke(cli.app, command[1:], catch_exceptions=False)
 
     assert downloaded.exit_code == 0, downloaded.stderr
     assert downloaded.stdout == ""
@@ -526,6 +681,7 @@ def test_search_accumulates_releases_in_episode_order(
     assert command[:3] == ["jimaku", "download", str(tmp_path.resolve())]
     assert command[command.index("--id") + 1] == "42"
     assert releases(command) == ["First", "Second"]
+    assert formats(command) == ["srt", "ass"]
     assert client.searched == [("Show", True), ("Show", False)]
     assert client.listed == [42]
     assert result.stderr == ""
@@ -739,7 +895,7 @@ def test_unknown_release_becomes_an_episode_independent_regex(
     for episode in (1, 2):
         (tmp_path / f"Show - {episode:02}.mkv").touch()
     first = subtitle("Show - 01 (CR 1920x1080 x264 AAC).srt")
-    second = subtitle("Show - 02 (CR 1920x1080 x264 AAC).ass")
+    second = subtitle("Show - 02 (CR 1920x1080 x264 AAC).srt")
     client = SearchClient([first, second])
 
     result = CliRunner().invoke(app, [str(tmp_path)], obj=state(client), input="1\n1\n")
@@ -875,7 +1031,7 @@ def test_search_passes_handling_options_to_the_emitted_command(tmp_path, enabled
 
     result = CliRunner().invoke(
         app,
-        [str(directory), "--prefer-format", "ASS", *flags],
+        [str(directory), *flags],
         obj=state(client),
         input="2\n1\n",
         catch_exceptions=False,
@@ -885,8 +1041,8 @@ def test_search_passes_handling_options_to_the_emitted_command(tmp_path, enabled
     command = shlex.split(result.stdout)
     assert command[:3] == ["jimaku", "download", str(directory.resolve())]
     assert command[command.index("--id") + 1] == "99"
-    assert command[command.index("--prefer-format") + 1] == "ass"
     assert releases(command) == ["AssGroup"]
+    assert formats(command) == ["ass"]
     for name in switches:
         assert (f"--{name}" in command) is enabled
         assert f"--no-{name}" not in command
@@ -1192,16 +1348,10 @@ def test_search_resolves_environment_preferences_on_each_invocation(
 ) -> None:
     video = tmp_path / "Show - 01.mkv"
     video.touch()
-    client = SearchClient(
-        [
-            subtitle("[SrtGroup] Show - 01.srt"),
-            subtitle("[AssGroup] Show - 01.ass"),
-        ]
-    )
+    client = SearchClient([subtitle("[Group] Show - 01.srt")])
     monkeypatch.setenv("JIMAKU_API_KEY", "fixture-key")
     monkeypatch.setattr(cli, "JimakuClient", lambda **kwargs: client)
     preferences = {
-        "JIMAKU_SEARCH_PREFER_FORMAT": "ASS",
         "JIMAKU_SEARCH_ALL": "true",
         "JIMAKU_SEARCH_RENAME": "true",
         "JIMAKU_SEARCH_RELEASE_TAG": "false",
@@ -1214,6 +1364,7 @@ def test_search_resolves_environment_preferences_on_each_invocation(
     runner = CliRunner()
     switches = ["all", "rename", "overwrite", "sync"]
     base = ["jimaku", "download", str(tmp_path.resolve()), "--id", "42"]
+    base += ["--release", "Group", "--format", "srt"]
 
     inherited = runner.invoke(
         cli.app,
@@ -1225,10 +1376,6 @@ def test_search_resolves_environment_preferences_on_each_invocation(
     assert inherited.exit_code == 0, inherited.stderr
     assert shlex.split(inherited.stdout) == [
         *base,
-        "--release",
-        "AssGroup",
-        "--prefer-format",
-        "ass",
         "--all",
         "--rename",
         "--no-release-tag",
@@ -1244,8 +1391,6 @@ def test_search_resolves_environment_preferences_on_each_invocation(
         [
             "search",
             str(tmp_path),
-            "--prefer-format",
-            "SRT",
             *(f"--no-{name}" for name in switches),
             "--no-download",
         ],
@@ -1254,7 +1399,7 @@ def test_search_resolves_environment_preferences_on_each_invocation(
     )
 
     assert overridden.exit_code == 0, overridden.stderr
-    assert shlex.split(overridden.stdout) == [*base, "--release", "SrtGroup"]
+    assert shlex.split(overridden.stdout) == base
     assert client.searched == [("Show", True), ("Show", False)] * 2
     assert client.listed == [42, 42]
     assert list(tmp_path.iterdir()) == [video]
@@ -1269,7 +1414,7 @@ def test_search_resolves_environment_preferences_on_each_invocation(
     )
 
     assert defaults.exit_code == 0, defaults.stderr
-    assert shlex.split(defaults.stdout) == [*base, "--release", "SrtGroup"]
+    assert shlex.split(defaults.stdout) == base
     assert client.searched == [("Show", True), ("Show", False)] * 3
     assert client.listed == [42, 42, 42]
     assert list(tmp_path.iterdir()) == [video]
@@ -1280,30 +1425,15 @@ def test_search_environment_and_cli_use_native_last_occurrence_precedence(
 ) -> None:
     video = tmp_path / "Show - 01.mkv"
     video.touch()
-    client = SearchClient(
-        [
-            subtitle("[SrtGroup] Show - 01.srt"),
-            subtitle("[AssGroup] Show - 01.ass"),
-        ]
-    )
+    client = SearchClient([subtitle("[Group] Show - 01.srt")])
     monkeypatch.setenv("JIMAKU_API_KEY", "fixture-key")
     monkeypatch.setattr(cli, "JimakuClient", lambda **kwargs: client)
     monkeypatch.setenv("JIMAKU_SEARCH_RENAME", "true")
     monkeypatch.setenv("JIMAKU_SEARCH_SYNC", "true")
-    monkeypatch.setenv("JIMAKU_SEARCH_PREFER_FORMAT", "ASS")
 
     result = CliRunner().invoke(
         cli.app,
-        [
-            "search",
-            str(tmp_path),
-            "--sync",
-            "--no-sync",
-            "--prefer-format",
-            "ass",
-            "--prefer-format",
-            "srt",
-        ],
+        ["search", str(tmp_path), "--sync", "--no-sync"],
         input="1\n1\n",
         catch_exceptions=False,
     )
@@ -1316,7 +1446,9 @@ def test_search_environment_and_cli_use_native_last_occurrence_precedence(
         "--id",
         "42",
         "--release",
-        "SrtGroup",
+        "Group",
+        "--format",
+        "srt",
         "--rename",
     ]
     assert list(tmp_path.iterdir()) == [video]
@@ -1325,7 +1457,6 @@ def test_search_environment_and_cli_use_native_last_occurrence_precedence(
 @pytest.mark.parametrize(
     "envvar, value, diagnostic",
     [
-        ("JIMAKU_SEARCH_PREFER_FORMAT", "zip", "--prefer-format"),
         ("JIMAKU_SEARCH_SYNC", "maybe", "--sync"),
         ("JIMAKU_SEARCH_RELEASE_TAG", "maybe", "--release-tag"),
     ],
@@ -1370,11 +1501,10 @@ def test_cli_options_override_invalid_search_environment(
     monkeypatch.setattr(cli, "JimakuClient", lambda **kwargs: client)
     monkeypatch.setenv("JIMAKU_SEARCH_RENAME", "invalid")
     monkeypatch.setenv("JIMAKU_SEARCH_RELEASE_TAG", "invalid")
-    monkeypatch.setenv("JIMAKU_SEARCH_PREFER_FORMAT", "zip")
 
     result = CliRunner().invoke(
         cli.app,
-        ["search", str(tmp_path), "--rename", flag, "--prefer-format", "SRT"],
+        ["search", str(tmp_path), "--rename", flag],
         input="1\n1\n",
         catch_exceptions=False,
     )
@@ -1388,6 +1518,8 @@ def test_cli_options_override_invalid_search_environment(
         "42",
         "--release",
         "Group",
+        "--format",
+        "srt",
         "--rename",
         *emitted,
     ]
@@ -1398,7 +1530,8 @@ def test_cli_options_override_invalid_search_environment(
     "flags",
     [
         ["--release", "Group"],
-        ["--prefer-format", "zip"],
+        ["--format", "srt"],
+        ["--prefer-format", "srt"],
         ["--no-drama"],
         ["--anime"],
         ["--no-anime"],
@@ -1506,7 +1639,6 @@ def test_emitted_command_runs_through_the_real_download_command(
     client = SearchClient([subtitle(stem + ".ass"), subtitle(stem + ".srt")])
     monkeypatch.setenv("JIMAKU_API_KEY", "fixture-key")
     monkeypatch.setenv("JIMAKU_SEARCH_RENAME", "true")
-    monkeypatch.setenv("JIMAKU_SEARCH_PREFER_FORMAT", "ass")
     monkeypatch.setattr(cli, "JimakuClient", lambda **kwargs: client)
     runner = CliRunner()
     search = runner.invoke(
@@ -1522,13 +1654,13 @@ def test_emitted_command_runs_through_the_real_download_command(
         str(directory.resolve()),
     ]
     assert releases(shlex.split(search.stdout)) == [release]
+    assert formats(shlex.split(search.stdout)) == ["ass"]
     assert list(directory.iterdir()) == [video]
 
     replay_directory = tmp_path / "replay"
     replay_directory.mkdir()
     monkeypatch.chdir(replay_directory)
     monkeypatch.setenv("JIMAKU_SEARCH_RENAME", "invalid")
-    monkeypatch.setenv("JIMAKU_SEARCH_PREFER_FORMAT", "zip")
 
     # Only the remote transfer is a fixture; replay the actual generated arguments.
     monkeypatch.setattr(
@@ -1605,20 +1737,20 @@ def test_unparsed_release_command_replay_preserves_codec(
             "--no-rename",
             "--no-overwrite",
             "--no-sync",
-            "--prefer-format",
-            "srt",
         ],
-        input="1\n1\n",
+        input="1\n1\n1\n",
         catch_exceptions=False,
     )
 
     assert search.exit_code == 0, search.stderr
-    assert len(fzf_input) == 2
+    # The second episode has the picked release only as ass, so it prompts too.
+    assert fzf_input[2][1] == [second.name, wrong_codec.name]
     assert len(releases(shlex.split(search.stdout))) == 1
+    assert formats(shlex.split(search.stdout)) == ["srt", "ass"]
     assert not list(tmp_path.glob("*.srt"))
     assert not list(tmp_path.glob("*.ass"))
 
-    # Replay the real matcher: an unrelated codec must not win on format preference.
+    # Replay the real matcher: an unrelated codec must not win on format order.
     monkeypatch.setattr(
         client, "download_file", lambda url, dest: dest.write_bytes(b"subtitle")
     )
@@ -1686,8 +1818,9 @@ def test_versioned_release_command_replay_preserves_dotted_codec(
     tmp_path, monkeypatch, fzf_input: FzfCalls
 ):
     (tmp_path / "Show - 264v2.mkv").touch()
-    selected = subtitle("Show - 264v2 (CR 1920x1080 h.264 AAC).ass")
-    wrong_codec = subtitle("Show - 264v2 (CR 1920x1080 h.265 AAC).srt")
+    selected = subtitle("Show - 264v2 (CR 1920x1080 h.265 AAC).ass")
+    # Ranked first in the same format, so only the release pattern can reject it.
+    wrong_codec = subtitle("Show - 264v2 (CR 1920x1080 h.264 AAC).ass")
     client = SearchClient([selected, wrong_codec])
     monkeypatch.setenv("JIMAKU_API_KEY", "fixture-key")
     monkeypatch.setattr(cli, "JimakuClient", lambda **kwargs: client)
@@ -1702,8 +1835,6 @@ def test_versioned_release_command_replay_preserves_dotted_codec(
             "--no-rename",
             "--no-overwrite",
             "--no-sync",
-            "--prefer-format",
-            "srt",
         ],
         input="1\n2\n",
         catch_exceptions=False,
@@ -1974,6 +2105,8 @@ def test_ffsubsync_args_are_omitted_when_blank_or_not_syncing(
         "42",
         "--release",
         "Group",
+        "--format",
+        "srt",
         *expected,
     ]
 
@@ -2016,6 +2149,8 @@ def test_release_tag_is_omitted_when_on_or_not_renaming(
         "42",
         "--release",
         "Group",
+        "--format",
+        "srt",
         *expected,
     ]
 

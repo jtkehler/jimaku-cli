@@ -46,15 +46,15 @@ jimaku search --rename --download                  # current directory
 jimaku search /path/to/series --rename --download  # specific directory
 ```
 
-Choose the Jimaku entry and subtitle releases interactively, fast-forwarding past
-episodes that already have a match for your selected release(s). `search` constructs
-a reusable `jimaku download` command and prints it to stdout. Use
+Choose the Jimaku entry and subtitles interactively, fast-forwarding past episodes
+that already have a match in your selected release(s) and format(s). `search`
+constructs a reusable `jimaku download` command and prints it to stdout. Use
 `search --download` to run the download right away. Reuse the printed command
 manually or from cron as new episodes arrive (existing subtitles are skipped; see
 [Scripts and cron](#scripts-and-cron)):
 
 ```sh
-jimaku download /path/to/series --id 123 --release Netflix --release NanakoRaws --rename
+jimaku download /path/to/series --id 123 --release Netflix --release NanakoRaws --format srt --rename
 ```
 
 In mpv, set `sub-auto=fuzzy` in `mpv.conf` to auto-load renamed subtitles with a
@@ -73,12 +73,13 @@ jimaku search -rsd      # shorthand for --rename --sync --download
 title and opens fzf to pick an entry. Ctrl-R opens the full catalog, which also opens
 by itself when nothing matches.
 
-Starting with the first episode, you pick one or more releases, and
-`search` checks the remaining videos in order against that selection. It prompts
-again only if it reaches an episode with no match, letting you add a fallback
-release (or finish with what you have). Choosing multiple releases sets their
-priority order and does not enable `--all`. Esc goes back one step. Ctrl-X finishes
-with your earlier picks, or accepts any release if there are none.
+Starting with the first episode, you pick one or more subtitles. `search` records the
+release and the format of each, then checks the remaining videos in order against
+both lists. It prompts again only if it reaches an episode with no match, for example
+one that has your release only in another format, letting you add a fallback (or
+finish with what you have). The order of your picks sets the priority order; choosing
+several does not enable `--all`. Esc goes back one step. Ctrl-X finishes with your
+earlier picks, or accepts any release and format if there are none.
 
 By default, `search` only prints the `jimaku download` command to stdout. Passing
 `--download` also runs that download immediately (effectively `jimaku search | sh`,
@@ -87,11 +88,12 @@ except it still prints the command to stdout).
 ### Downloading and matching
 
 For repeat downloads, run the command emitted by `search`, or supply a Jimaku entry
-ID and release patterns yourself (replace the example values):
+ID, release patterns and formats yourself (replace the example values):
 
 ```sh
 jimaku download . --id 123 --release Netflix --release NanakoRaws --rename
-jimaku download . --id 123 --release 're:^Show\.S01E\d+\.[^.]+$'
+jimaku download . --id 123 --release 're:^Show\.S01E\d+\.[^.]+$' --format srt
+jimaku download . --id 123 --format srt --format ass  # ass only where there is no srt
 ```
 
 Existing output files are skipped unless `--overwrite` is set.
@@ -102,6 +104,10 @@ Existing output files are skipped unless `--overwrite` is set.
   normalization, so `ＡＢＣ` and `ABC` are equivalent). Prefix a pattern with `re:`
   to search the original remote filename with a regex; `search` generates one
   automatically when GuessIt finds no release. Both forms ignore case.
+- **Formats:** `--format` lists the only formats to download, in priority order;
+  files are not converted. Omit it to accept any format. Release priority comes
+  first: `--format` ranks the files within each release. Remaining ties go to the
+  newest file.
 - **Episode matching:** Each run fetches the entry's file list once and matches
   episode numbers locally. Entries flagged as movies on jimaku.cc skip episode
   matching, so every video is offered the entry's whole file list.
@@ -109,8 +115,8 @@ Existing output files are skipped unless `--overwrite` is set.
   remote files (matching the site's episode filter), so a per-season `- 01` can
   match an absolute-numbered remote file like `13`.
 
-See [known issues][known-issues] for filename-matching, renumbering, and
-output-collision limitations.
+See [known issues][known-issues] for filename-matching, renumbering,
+output-collision, and mixed-format limitations.
 
 ### Options
 
@@ -126,8 +132,6 @@ Options shared by `search` and `download` (booleans default to false unless note
   `--sync`.
 - `--overwrite` / `--no-overwrite`: overwrite existing output files instead of
   skipping them.
-- `--prefer-format`: prefer `srt` (default), `ass`, `ssa`, `vtt`, or `sub` within
-  each release. Other formats remain eligible; files are not converted.
 - `--all` / `--no-all`: download every match instead of the best one per episode.
 
 Search-only options:
@@ -139,6 +143,9 @@ Download-only options:
 
 - `--id`: Jimaku entry ID (required).
 - `--release`: repeatable release pattern in priority order (omit to accept any).
+- `--format`: repeatable subtitle format in priority order: `srt`, `ass`, `ssa`,
+  `vtt`, or `sub`, case-insensitively. Other formats are never downloaded (omit to
+  accept any).
 
 Global options (work before or after the subcommand, e.g. `jimaku -q download ...`
 or `jimaku download ... -q`):
@@ -222,11 +229,11 @@ Show (https://jimaku.cc/entry/123) -> Season 01/
 1 downloaded, 1 synced, 1 skipped, 1 missing
 ```
 
-A `missing` row says `no subtitles match --release` when the entry has subtitles for
-the episode but none from the releases you listed. A `failed` row gives the reason
-first and keeps the filename, so `grep failed` finds everything. With `--sync`, a
-terminal shows a `syncing` line with a spinner while aligning; it is erased when the
-`synced` row is printed and never reaches a pipe or a log.
+A `missing` row says `no subtitles match --release or --format` when the entry has
+subtitles for the episode but none in the releases and formats you listed. A `failed`
+row gives the reason first and keeps the filename, so `grep failed` finds everything.
+With `--sync`, a terminal shows a `syncing` line with a spinner while aligning; it is
+erased when the `synced` row is printed and never reaches a pipe or a log.
 
 Failures exit nonzero; missing subtitles alone do not fail the run.
 
@@ -244,7 +251,6 @@ defaults.
 | `--sync` / `-s` / `--no-sync` | `JIMAKU_SEARCH_SYNC` |
 | `--ffsubsync-args` | `JIMAKU_SEARCH_FFSUBSYNC_ARGS` |
 | `--overwrite` / `--no-overwrite` | `JIMAKU_SEARCH_OVERWRITE` |
-| `--prefer-format` | `JIMAKU_SEARCH_PREFER_FORMAT` |
 | `--all` / `--no-all` | `JIMAKU_SEARCH_ALL` |
 
 In bash (for example, in `~/.bashrc`):
@@ -263,9 +269,8 @@ set -Ux JIMAKU_SEARCH_SYNC true
 jimaku search --no-sync
 ```
 
-- **Value formats:** Booleans accept `true`, `1`, `yes`, or `on`, and `false`, `0`,
-  `no`, or `off`, case-insensitively. Format values are `srt`, `ass`, `ssa`, `vtt`,
-  or `sub` (for example, `JIMAKU_SEARCH_PREFER_FORMAT=ass`), also case-insensitively.
+- **Boolean values:** `true`, `1`, `yes`, or `on`, and `false`, `0`, `no`, or `off`,
+  case-insensitively.
 - **`JIMAKU_SEARCH_RELEASE_TAG`:** Applies only when rename is on, through
   `JIMAKU_SEARCH_RENAME=true` or `--rename`. Set it to `false` to omit the release
   suffix (for example, `Show - 01.ja.srt`), and pass `--release-tag` to include it
@@ -275,9 +280,9 @@ jimaku search --no-sync
   `JIMAKU_SEARCH_SYNC=true` or `--sync`. Pass `--ffsubsync-args ''` to clear it for
   one invocation.
 - **Emitted commands:** `download` ignores `JIMAKU_SEARCH_*` variables and uses only
-  its built-in defaults and explicit arguments. `search` emits only flags that differ
-  from `download`'s defaults (in the examples above, it emits `--rename` but neither
-  `--sync` nor `--no-sync`, and a final `srt` preference is omitted).
+  its built-in defaults and explicit arguments. Besides the entry and your picks,
+  `search` emits only flags that differ from `download`'s defaults (in the examples
+  above, it emits `--rename` but neither `--sync` nor `--no-sync`).
 
 ## Scripts and cron
 
@@ -296,7 +301,7 @@ the directories containing `jimaku` (`command -v jimaku`) and `ffmpeg` (if using
 JIMAKU_API_KEY=your-api-key
 PATH=/home/user/.local/bin:/usr/local/bin:/usr/bin
 
-0 * * * * jimaku download '/path/to/series' --id 123 --release Netflix --rename --sync -q
+0 * * * * jimaku download '/path/to/series' --id 123 --release Netflix --format srt --rename --sync -q
 ```
 
 With `-q`, runs that find nothing new produce no output, so cron only reports (or

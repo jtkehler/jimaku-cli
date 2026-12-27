@@ -336,6 +336,8 @@ def test_search_download_with_sync_keeps_stdout_to_the_command(child: Child) -> 
         "42",
         "--release",
         "Group",
+        "--format",
+        "srt",
         "--sync",
     ]
     assert session.stdout.decode() == shlex.join(payload) + "\n"

@@ -119,7 +119,7 @@ transfer fails, the CLI can attempt the same file again.
 ### Research direction and decisions
 
 - Deduplicate repeated remote matches while preserving release priority,
-  format preference, recency and filename order. Keep distinct formats distinct.
+  format order, recency and filename order. Keep distinct formats distinct.
 - GuessIt now treats `sdh`, `cc` and `forced` as subtitle flags. Of 6,735 local
   filenames, 316 changed labels with this setting. Most gained `Amazon` or
   `NanakoRaws`. One `SDH +1s` became the questionable `1s`. Saved `--release sdh`
@@ -173,7 +173,7 @@ and a file labelled `13` answers for both. The server behaves the same way:
 | `/api/entries/282/files?episode=13` (SPY×FAMILY Part 2) | 6 files labelled 13, 7 labelled 25 |
 | `/api/entries/2997/files?episode=1` (Fate/stay night UBW 2nd Season) | 1 file labelled 1, 4 labelled 13, including `S02E13.エピローグ` |
 
-Release priority, format, recency, and filename then rank the two episodes' files
+Release priority, format order, recency, and filename then rank the two episodes' files
 together, so the wrong episode can be written and reported as a download.
 
 Scope: 207 anime entries have rules within their own AniList ID. On 188 the ranges
@@ -212,6 +212,48 @@ file labels only. Applying both at once is never right.
 
 Unresolved policy: what to assume when neither the directory nor the release gives
 evidence. Falling back to the current rule keeps today's behavior.
+
+## 11. Separate release and format lists can override a pick
+
+Location: `search.py`, `choose_releases`; `download.py`, `filter_release`.
+
+`search` records the release and the format of each picked file in two independent
+lists. The command therefore accepts every listed release in every listed format, and
+can rank another file above the one that was picked. For example:
+
+| Episode | Files | Picked | Downloaded |
+|---|---|---|---|
+| E01 | `[B].srt` | `[B].srt` | `[B].srt` |
+| E02 | `[A].ass`, `[A].srt` | `[A].ass` | `[A].srt` |
+
+The command is `--release B --release A --format srt --format ass`. On E02 only
+release `A` matches, and `srt` comes first in the format list.
+
+A later pick can also change an earlier episode, because it makes more files eligible
+there:
+
+| Episode | Files | Picked | Downloaded |
+|---|---|---|---|
+| E01 | `[A].srt` | `[A].srt` | `[A].srt` |
+| E02 | `[A].ass`, `[B].srt` | `[B].srt` | `[A].ass` |
+| E03 | `[A].ass` | `[A].ass` | `[A].ass` |
+
+Without E03, E02 gets `[B].srt`. The `ass` picked for E03 makes `[A].ass` eligible on
+E02 too, where release `A` outranks `B`.
+
+Scope: in the 2026-08-21 local corpus, 193 entries have numbered subtitles and 53 of
+those have more than one format. A script replayed the wizard's rules 200 times on
+each of the 53, with one pick per prompt. An entry counts if a picked episode
+downloaded another format in at least one replay:
+
+| Pick at each prompt | Entries affected |
+|---|---|
+| `srt` when there is one | 0 of 53 |
+| `ass` when there is one | 3 of 53 |
+| Any file at random | 20 of 53 |
+
+This is accepted: the flags stay two simple lists. Reordering them by hand fixes both
+examples: `--format ass` first in the first, `--release B` first in the second.
 
 ## Sources
 
