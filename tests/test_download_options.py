@@ -363,8 +363,8 @@ def test_all_keeps_the_best_untagged_match_in_each_format(
     ]
     assert result.stderr.splitlines()[1:] == [
         f"  downloaded  E01  {alpha.name}",
-        f"  skipped     E01  {beta.name}",
         f"  downloaded  E01  {beta_ass.name}",
+        f"  skipped     E01  {beta.name}",
         "",
         "2 downloaded, 1 skipped",
     ]

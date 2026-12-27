@@ -114,7 +114,7 @@ def child_main(mode: str, directory: str) -> None:
             names = (
                 "[Alpha] Show - 01.srt",
                 "[Beta] Show - 01.srt",
-                "[Gamma] Show - 01.srt",
+                "[Gamma] Show - 01.ass",
                 "[Delta] Show - 02.srt",
                 "[Epsilon] Show - 07.srt",
             )
@@ -477,7 +477,6 @@ def select_fixture_entry(session: TerminalSession) -> None:
     [
         {},
         {
-            "JIMAKU_SEARCH_PREFER_FORMAT": "ASS",
             "JIMAKU_SEARCH_ALL": "true",
             "JIMAKU_SEARCH_DOWNLOAD": "true",
             "JIMAKU_SEARCH_RENAME": "false",
@@ -514,9 +513,13 @@ def test_search_fixture_api_emits_only_complete_command_in_mark_order(
             "Gamma",
             "--release",
             "Alpha",
+            "--format",
+            "ass",
+            "--format",
+            "srt",
         ]
         if env_options:
-            expected.extend(["--prefer-format", "ass", "--all"])
+            expected.append("--all")
         assert api_calls(session) == [
             "search_entries 'Show' anime=True",
             "search_entries 'Show' anime=False",
@@ -639,6 +642,8 @@ def test_esc_restores_entry_filter_and_allows_switching_entries(
             "5728" if catalog else "99",
             "--release",
             "Alpha",
+            "--format",
+            "srt",
         ]
         assert session.stdout.count(b"\n") == 1
         assert session.terminal.count(FZF_STARTED) == 4
@@ -715,13 +720,15 @@ def test_enter_ignores_unmatched_filters_and_shows_footers(
         _ = session.send(b"\x18")
         assert session.finish() == 0, session.diagnostic()
         assert session.terminal.count(FZF_STARTED) == 4
-        assert shlex.split(session.stdout.decode())[-6:] == [
+        assert shlex.split(session.stdout.decode())[-8:] == [
             "--id",
             "42",
             "--release",
             "Alpha",
             "--release",
             "Beta",
+            "--format",
+            "srt",
         ]
 
 
@@ -789,6 +796,8 @@ def test_search_ctrl_x_finishes_with_earlier_releases(
             "99",
             "--release",
             "Gamma",
+            "--format",
+            "ass",
         ]
         assert session.stdout.count(b"\n") == 1
         assert session.terminal.count(FZF_STARTED) == 3

@@ -1,8 +1,9 @@
 import logging
 import re
 import shutil
+from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated
 
 import typer
 
@@ -15,12 +16,22 @@ from .state import Quiet, State, Verbose
 logger = logging.getLogger(__name__)
 
 VIDEO_EXTS = frozenset({".mkv", ".mp4", ".avi", ".m4v", ".mov", ".webm", ".ts", ".ogm"})
-SUBTITLE_EXTS = frozenset({".srt", ".ass", ".ssa", ".vtt", ".sub"})
 
 LANG = "ja"
 
+
+class SubtitleFormat(StrEnum):
+    """Supported subtitle formats, named by their file extension."""
+
+    srt = "srt"
+    ass = "ass"
+    ssa = "ssa"
+    vtt = "vtt"
+    sub = "sub"
+
+
 DEFAULT_RELEASE: list[str] = []
-DEFAULT_PREFER_FORMAT = "srt"
+DEFAULT_FORMAT: list[SubtitleFormat] = []
 DEFAULT_DOWNLOAD_ALL = False
 DEFAULT_RENAME = False
 DEFAULT_RELEASE_TAG = True
@@ -49,6 +60,18 @@ def download(
             ),
         ),
     ] = DEFAULT_RELEASE,
+    formats: Annotated[
+        list[SubtitleFormat],
+        typer.Option(
+            "--format",
+            case_sensitive=False,
+            help=(
+                "Subtitle format to download, repeatable in priority order. "
+                "Other formats are never downloaded. "
+                "Omit to accept any format."
+            ),
+        ),
+    ] = DEFAULT_FORMAT,
     rename: Annotated[
         bool,
         typer.Option(
@@ -83,16 +106,6 @@ def download(
             help="Overwrite existing output files instead of skipping them.",
         ),
     ] = DEFAULT_OVERWRITE,
-    prefer_format: Annotated[
-        Literal["srt", "ass", "ssa", "vtt", "sub"],
-        typer.Option(
-            case_sensitive=False,
-            help=(
-                "Preferred subtitle format within each release; "
-                "other formats remain eligible."
-            ),
-        ),
-    ] = DEFAULT_PREFER_FORMAT,
     download_all: Annotated[
         bool,
         typer.Option(
@@ -154,19 +167,19 @@ def download(
             continue
         subject = f"E{episode:02d}" if episode is not None else video.name
         candidates = listing.for_episode(episode)
-        filtered = filter_release(
-            candidates, release, prefer_format, movie=listing.movie
-        )
+        filtered = filter_release(candidates, release, formats, movie=listing.movie)
         to_download = filtered if download_all else filtered[:1]
 
         if not to_download:
-            # Supported subtitles that no pattern matched mean the release list
-            # needs another look; none at all is normal for an airing series.
-            unmatched = release and filter_release(candidates, [], movie=listing.movie)
+            # Supported subtitles that the lists excluded mean the command needs
+            # another look; none at all is normal for an airing series.
+            excluded = filter_release(candidates, [], [], movie=listing.movie)
             report.row(
                 "missing",
                 subject,
-                "no subtitles match --release" if unmatched else "no subtitles",
+                "no subtitles match --release or --format"
+                if excluded
+                else "no subtitles",
             )
             continue
 
@@ -251,21 +264,24 @@ def match(pattern: str, filename: str, *, movie: bool) -> bool:
 def filter_release(
     file_candidates: list[FileEntry],
     release_patterns: list[str],
-    prefer_format: str = DEFAULT_PREFER_FORMAT,
+    formats: list[SubtitleFormat],
     *,
     movie: bool,
 ) -> list[FileEntry]:
-    """Filter subtitles by release group, then sort by preferred format, recency, then name."""
+    """Keep subtitles in the listed releases and formats; an empty list accepts any.
+
+    Sort by release priority, then format priority, recency and filename.
+    """
+    extensions = [f".{name}" for name in formats or SubtitleFormat]
     valid_subtitles = [
-        file
-        for file in file_candidates
-        if Path(file.name).suffix.lower() in SUBTITLE_EXTS
+        file for file in file_candidates if Path(file.name).suffix.lower() in extensions
     ]
     valid_subtitles.sort(key=lambda file: file.name)
     valid_subtitles.sort(key=lambda file: file.last_modified, reverse=True)
-    valid_subtitles.sort(
-        key=lambda file: Path(file.name).suffix.lower() != f".{prefer_format.lower()}"
-    )
+    if formats:
+        valid_subtitles.sort(
+            key=lambda file: extensions.index(Path(file.name).suffix.lower())
+        )
     if not release_patterns:
         return valid_subtitles
     filtered: list[FileEntry] = []

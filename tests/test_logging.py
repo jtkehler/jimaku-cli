@@ -413,7 +413,7 @@ def test_a_default_run_prints_its_header_before_requesting_the_listing(library, 
         (
             ["[Other] Show - 01.srt"],
             ["--release", "Group"],
-            "no subtitles match --release",
+            "no subtitles match --release or --format",
         ),
         (["[Other] Show - 01.zip"], [], "no subtitles"),
     ],
@@ -446,7 +446,7 @@ def test_saved_sdh_selection_reports_an_unmatched_release(
     result = run(tmp_path, client, release="sdh")
 
     assert result.exit_code == 0, result.stderr
-    assert "no subtitles match --release" in result.stderr
+    assert "no subtitles match --release or --format" in result.stderr
     assert not client.downloaded
 
 
@@ -759,7 +759,6 @@ def test_root_download_ignores_search_preferences(
     monkeypatch.setattr(cli, "JimakuClient", lambda **kwargs: client)
     monkeypatch.setenv("JIMAKU_SEARCH_ALL", "true")
     monkeypatch.setenv("JIMAKU_SEARCH_RENAME", "true")
-    monkeypatch.setenv("JIMAKU_SEARCH_PREFER_FORMAT", "ass")
     monkeypatch.setenv("JIMAKU_SEARCH_SYNC", "true")
     args = ["download", str(directory), "--id", "1"]
     video = directory / video_name(1)
@@ -770,38 +769,37 @@ def test_root_download_ignores_search_preferences(
 
     assert default.exit_code == 0, default.stderr
     assert default.stdout == ""
-    assert srt.read_text(encoding="utf-8") == SUBTITLE_BODY
-    assert set(directory.iterdir()) == {video, srt}
-    assert client.downloaded == [srt]
+    assert ass.read_text(encoding="utf-8") == SUBTITLE_BODY
+    assert set(directory.iterdir()) == {video, ass}
+    assert client.downloaded == [ass]
     assert default.stderr.splitlines()[1:] == [
-        row("downloaded", 1, "[A] Show - 01.srt"),
+        row("downloaded", 1, "[A] Show - 01.ass"),
         "",
         "1 downloaded",
     ]
 
-    monkeypatch.setenv("JIMAKU_SEARCH_PREFER_FORMAT", "zip")
     monkeypatch.setenv("JIMAKU_SEARCH_SYNC", "invalid")
     repeated = runner.invoke(cli.app, args, catch_exceptions=False)
 
     assert repeated.exit_code == 0, repeated.stderr
     assert repeated.stdout == ""
-    assert row("skipped", 1, "[A] Show - 01.srt") in repeated.stderr.splitlines()
-    assert srt.read_text(encoding="utf-8") == SUBTITLE_BODY
-    assert set(directory.iterdir()) == {video, srt}
-    assert client.downloaded == [srt]
+    assert row("skipped", 1, "[A] Show - 01.ass") in repeated.stderr.splitlines()
+    assert ass.read_text(encoding="utf-8") == SUBTITLE_BODY
+    assert set(directory.iterdir()) == {video, ass}
+    assert client.downloaded == [ass]
 
     explicit = runner.invoke(
         cli.app,
-        [*args, "--prefer-format", "ASS", "--overwrite"],
+        [*args, "--format", "SRT", "--overwrite"],
         catch_exceptions=False,
     )
 
     assert explicit.exit_code == 0, explicit.stderr
     assert explicit.stdout == ""
-    assert ass.read_text(encoding="utf-8") == SUBTITLE_BODY
     assert srt.read_text(encoding="utf-8") == SUBTITLE_BODY
-    assert set(directory.iterdir()) == {video, srt, ass}
-    assert client.downloaded == [srt, ass]
+    assert ass.read_text(encoding="utf-8") == SUBTITLE_BODY
+    assert set(directory.iterdir()) == {video, ass, srt}
+    assert client.downloaded == [ass, srt]
 
 
 @pytest.mark.parametrize("missing_key", [None, ""])

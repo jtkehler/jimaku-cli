@@ -9,7 +9,7 @@ import sys
 import sysconfig
 from itertools import zip_longest
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated
 
 import typer
 
@@ -18,11 +18,11 @@ from .download import (
     DEFAULT_DOWNLOAD_ALL,
     DEFAULT_FFSUBSYNC_ARGS,
     DEFAULT_OVERWRITE,
-    DEFAULT_PREFER_FORMAT,
     DEFAULT_RELEASE_TAG,
     DEFAULT_RENAME,
     DEFAULT_SYNC,
     VIDEO_EXTS,
+    SubtitleFormat,
     download,
     filter_release,
 )
@@ -113,17 +113,6 @@ def search(
             help="Overwrite existing output files instead of skipping them.",
         ),
     ] = DEFAULT_OVERWRITE,
-    prefer_format: Annotated[
-        Literal["srt", "ass", "ssa", "vtt", "sub"],
-        typer.Option(
-            case_sensitive=False,
-            envvar="JIMAKU_SEARCH_PREFER_FORMAT",
-            help=(
-                "Preferred subtitle format within each release; "
-                "other formats remain eligible."
-            ),
-        ),
-    ] = DEFAULT_PREFER_FORMAT,
     download_all: Annotated[
         bool,
         typer.Option(
@@ -169,15 +158,16 @@ def search(
         except TRANSFER_ERRORS as exc:
             log_error(f"could not retrieve files for entry {entry.id}: {describe(exc)}")
             raise typer.Exit(1) from exc
-        releases = choose_releases(listing, videos, prefer_format, title=entry.name)
-        if releases is not None:
+        choices = choose_releases(listing, videos, title=entry.name)
+        if choices is not None:
+            releases, formats = choices
             break
 
     command: list[str] = ["jimaku", "download", str(directory), "--id", str(entry.id)]
     for release in releases:
         command.extend(["--release", release])
-    if prefer_format != DEFAULT_PREFER_FORMAT:
-        command.extend(["--prefer-format", prefer_format])
+    for subtitle_format in formats:
+        command.extend(["--format", subtitle_format])
     for name, enabled, default in (
         ("all", download_all, DEFAULT_DOWNLOAD_ALL),
         ("rename", rename, DEFAULT_RENAME),
@@ -198,7 +188,7 @@ def search(
             entry_id=entry.id,
             directory=directory,
             release=releases,
-            prefer_format=prefer_format,
+            formats=formats,
             download_all=download_all,
             rename=rename,
             release_tag=release_tag,
@@ -263,18 +253,18 @@ def choose_entry(
 
 
 def choose_releases(
-    listing: Listing,
-    videos: list[Path],
-    prefer_format: str,
-    *,
-    title: str,
-) -> list[str] | None:
-    """Prompt for uncovered episodes. None reopens entries, [] accepts any release."""
+    listing: Listing, videos: list[Path], *, title: str
+) -> tuple[list[str], list[SubtitleFormat]] | None:
+    """Prompt for uncovered episodes; return the picked releases and formats.
+
+    None reopens entries. Two empty lists accept any release and format.
+    """
     releases: list[str] = []
+    formats: list[SubtitleFormat] = []
     errors: list[str] = []
-    # Undo stack of (video_index, releases, errors) before each accepted prompt.
-    # Esc pops the last snapshot; lists are copied because the walk appends to both.
-    history: list[tuple[int, list[str], list[str]]] = []
+    # Undo stack of (video_index, releases, formats, errors) before each accepted
+    # prompt. Esc pops the last one; lists are copied because the walk appends to them.
+    history: list[tuple[int, list[str], list[SubtitleFormat], list[str]]] = []
     next_video = 0
     while next_video < len(videos):
         video_index = next_video
@@ -286,11 +276,9 @@ def choose_releases(
             errors.append(f"{video.name}: could not determine an episode number")
             continue
         files = listing.for_episode(episode)
-        if releases and filter_release(
-            files, releases, prefer_format, movie=listing.movie
-        ):
+        if releases and filter_release(files, releases, formats, movie=listing.movie):
             continue
-        candidates = filter_release(files, [], prefer_format, movie=listing.movie)
+        candidates = filter_release(files, [], [], movie=listing.movie)
         if not candidates:
             logger.debug("No subtitles for %s", video.name)
             continue
@@ -315,15 +303,21 @@ def choose_releases(
         if key == "esc":
             if not history:
                 return None
-            next_video, releases, errors = history.pop()
+            next_video, releases, formats, errors = history.pop()
             continue
         if key == "ctrl-x":
             break
-        history.append((video_index, releases.copy(), errors.copy()))
+        history.append((video_index, releases.copy(), formats.copy(), errors.copy()))
         for index in selected:
-            pattern = release_pattern(candidates[index].name, movie=listing.movie)
+            filename = candidates[index].name
+            pattern = release_pattern(filename, movie=listing.movie)
             if pattern not in releases:
                 releases.append(pattern)
+            subtitle_format = SubtitleFormat(
+                Path(filename).suffix.lower().removeprefix(".")
+            )
+            if subtitle_format not in formats:
+                formats.append(subtitle_format)
     else:
         if not releases and not errors:
             errors.append(f"{title}: no subtitles available for any video")
@@ -331,7 +325,7 @@ def choose_releases(
         for message in errors:
             log_error(message)
         raise typer.Exit(1)
-    return releases
+    return releases, formats
 
 
 def release_pattern(filename: str, *, movie: bool) -> str:
@@ -348,7 +342,7 @@ def release_pattern(filename: str, *, movie: bool) -> str:
         if span is not None:
             start, end = span
             pattern = re.escape(stem[:start]) + r"\d+" + re.escape(stem[end:])
-    # The shared matcher already filters extensions; format remains a preference.
+    # Accept any extension: --format decides which formats are downloaded.
     return "re:^" + pattern + r"\.[^.]+$"
 
 
