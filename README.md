@@ -61,30 +61,6 @@ jimaku download /path/to/series --id 123 --release Netflix --release NanakoRaws 
 In mpv, set `sub-auto=fuzzy` in `mpv.conf` to auto-load renamed subtitles with a
 release suffix, or pass `--no-release-tag` (see [Renaming](#renaming)).
 
-### Windows (PowerShell)
-
-On Windows x64, use Python 3.14 to avoid compiling dependencies. Save your
-[Jimaku API key](https://jimaku.cc/account) for your Windows account with `setx`.
-
-```powershell
-uv tool install --python 3.14 jimaku-cli
-setx JIMAKU_API_KEY "your-api-key"
-```
-
-`setx` does not change terminals that are already open. Open a new terminal
-window, then search:
-
-```powershell
-jimaku search 'C:\Videos\My Series' --rename --download
-```
-
-`--download` starts the download without having to replay the printed command.
-That command uses POSIX shell quoting and may need editing for PowerShell or
-`cmd.exe`.
-
-For `--sync`, put `ffmpeg.exe` on `PATH` or use forward slashes in the path,
-for example `--ffsubsync-args "--ffmpeg-path C:/ffmpeg/bin"`.
-
 ## Usage
 
 ### Interactive search
@@ -331,6 +307,51 @@ PATH=/home/user/.local/bin:/usr/local/bin:/usr/bin
 
 With `-q`, runs that find nothing new produce no output, so cron only reports (or
 mails) when new subtitles are downloaded or an error occurs.
+
+## Windows (PowerShell)
+
+On Windows x64, use Python 3.14 to avoid compiling dependencies. Save your
+[Jimaku API key](https://jimaku.cc/account) for your Windows account with `setx`.
+
+```powershell
+uv tool install --python 3.14 jimaku-cli
+setx JIMAKU_API_KEY "your-api-key"
+```
+
+`setx` does not change terminals that are already open. Open a new terminal
+window, then search:
+
+```powershell
+jimaku search 'C:\Videos\My Series' --rename --download
+```
+
+`--download` starts the download without having to replay the printed command.
+That command uses POSIX shell quoting and may need editing for PowerShell or
+`cmd.exe`.
+
+For `--sync`, put `ffmpeg.exe` on `PATH` or use forward slashes in the path,
+for example `--ffsubsync-args "--ffmpeg-path C:/ffmpeg/bin"`.
+
+To fetch subtitles for new episodes automatically, run the printed command from
+Task Scheduler. Create a task that starts `cmd.exe` with these arguments, using
+double quotes in place of the command's single quotes:
+
+```bat
+/c jimaku download "C:\Videos\My Series" --id 123 --release Netflix --format srt --rename --quiet 2>> "%USERPROFILE%\jimaku.log"
+```
+
+Downloads and errors are added to `jimaku.log` in your user folder.
+
+Japanese names can stop `search` with a `UnicodeEncodeError` when you save its output
+to a file, and appear in the log as codes such as `\u30ac`. Setting `PYTHONUTF8=1`
+fixes both, and applies to every Python program on your account:
+
+```powershell
+setx PYTHONUTF8 1
+```
+
+Use PowerShell 7.4 or newer to save the command with `>`. Older versions, including
+Windows PowerShell 5.1, garble Japanese text even with this setting.
 
 ## Development
 
