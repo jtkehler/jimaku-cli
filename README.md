@@ -363,7 +363,7 @@ uv run jimaku --help
 uv run pytest -q
 uv run ruff check .
 uv run ruff format --check .
-uv run basedpyright
+uv run basedpyright --level error
 uv lock --check
 ```
 
