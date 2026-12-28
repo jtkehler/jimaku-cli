@@ -117,7 +117,7 @@ def formats(command: list[str]) -> list[str]:
     return [command[i + 1] for i, arg in enumerate(command) if arg == "--format"]
 
 
-@pytest.mark.parametrize("choice, entry_id", [(2, 4450), (4, 5728)])
+@pytest.mark.parametrize("choice, entry_id", [(2, 4450), (3, 5728)])
 def test_search_distinguishes_same_name_entries(
     tmp_path: Path, fzf_input: FzfCalls, choice: int, entry_id: int
 ) -> None:
@@ -143,8 +143,8 @@ def test_search_distinguishes_same_name_entries(
     assert labels == [
         "Ao Haru Ride\t\x1b[2m(anime) (1337)\x1b[0m",
         "Ao Haru Ride\t\x1b[2m(live action) (4450)\x1b[0m",
-        "Other\t\x1b[2m(anime movie) (2132)\x1b[0m",
         "Ao Haru Ride\t\x1b[2m(live action movie) (5728)\x1b[0m",
+        "Other\t\x1b[2m(anime movie) (2132)\x1b[0m",
     ]
     assert files == ["[Group] Ao Haru Ride - 01.srt"]
     for args in (entry_args, release_args):
@@ -694,9 +694,14 @@ def test_search_accumulates_releases_in_episode_order(
 
 
 @pytest.mark.parametrize(
-    "query, ids", [("title", [1, 4, 2, 5, 3]), ("", [5, 2, 4, 3, 1])]
+    "query, ids",
+    [
+        ("EDEN", [4, 3, 1, 2, 5]),  # English name
+        ("進撃の巨人", [5, 1, 2, 3, 4]),  # Japanese name; the rest tie
+        ("", [5, 2, 4, 3, 1]),
+    ],
 )
-def test_fetch_entries_interleaves_hits_and_sorts_the_catalog(
+def test_fetch_entries_ranks_hits_by_title_and_sorts_the_catalog(
     query: str, ids: list[int]
 ) -> None:
     client = SearchClient([])
@@ -704,8 +709,8 @@ def test_fetch_entries_interleaves_hits_and_sorts_the_catalog(
         Entry(1, "zulu", "", EntryFlags(anime=True)),
         Entry(2, "Bravo", "", EntryFlags(anime=True)),
         Entry(3, "Mike", "", EntryFlags(anime=True)),
-        Entry(4, "Bravo", ""),
-        Entry(5, "alpha", ""),
+        Entry(4, "Bravo", "", english_name="Eden"),
+        Entry(5, "alpha", "", japanese_name="進撃の巨人"),
     ]
 
     entries = fetch_entries(state(client).client, query)
@@ -1692,7 +1697,7 @@ def test_current_entry_controls_release_selection_filtering_and_renaming(
         ]
     )
     client.entries = [
-        Entry(42, "Series", "2026-01-01T00:00:00Z"),
+        Entry(42, "Show", "2026-01-01T00:00:00Z"),
         Entry(99, "Movie", "2026-01-01T00:00:00Z", EntryFlags(movie=True)),
     ]
 
