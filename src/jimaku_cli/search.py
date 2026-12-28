@@ -7,7 +7,7 @@ import shlex
 import subprocess
 import sys
 import sysconfig
-from itertools import zip_longest
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Annotated
 
@@ -199,24 +199,32 @@ def search(
 
 
 def fetch_entries(client: JimakuClient, query: str) -> list[Entry]:
-    """Return title matches, anime first, or the sorted catalog for an empty query."""
+    """Return title matches, closest first, or the sorted catalog for an empty query."""
     try:
         anime = client.search_entries(query=query, anime=True)
         live_action = client.search_entries(query=query, anime=False)
     except TRANSFER_ERRORS as exc:
         log_error(f"could not search entries: {describe(exc)}")
         raise typer.Exit(1) from exc
+    entries = anime + live_action
     if query:
-        return [
-            entry
-            for pair in zip_longest(anime, live_action)
-            for entry in pair
-            if entry is not None
-        ]
-    if not anime and not live_action:
+        # Ties keep this order: anime first, then Jimaku's own ranking.
+        return sorted(
+            entries, key=lambda entry: title_similarity(query, entry), reverse=True
+        )
+    if not entries:
         log_error("no entries found")
         raise typer.Exit(1)
-    return sorted(anime + live_action, key=lambda entry: entry.name.casefold())
+    return sorted(entries, key=lambda entry: entry.name.casefold())
+
+
+def title_similarity(query: str, entry: Entry) -> float:
+    """Similarity from 0 to 1 between the query and the closest of the entry's names."""
+    return max(
+        SequenceMatcher(None, query.casefold(), name.casefold()).ratio()
+        for name in (entry.name, entry.english_name, entry.japanese_name)
+        if name is not None
+    )
 
 
 def choose_entry(

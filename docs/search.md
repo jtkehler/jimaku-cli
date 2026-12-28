@@ -13,9 +13,12 @@ releases and formats, not the number of episodes.
   sorting for nothing else: a movie entry ignores it.
 - The title query uses GuessIt's title only. In a replay of 11,697 directories it found the entry
   for 8,928. Trying Anitopy's title next found 156 more and cost 1,401 extra queries.
-- Jimaku searches anime and live action separately, with no score to compare across the two. So
-  `fetch_entries` queries both and interleaves the results, anime first. The full catalog opens when
-  there is no title, when nothing matches, or on Ctrl-R.
+- Jimaku searches anime and live action separately and returns no scores. So `fetch_entries` queries
+  both and ranks all results by the closest of an entry's three names, because Jimaku matches the
+  query against all three. In a replay of 3,032 Kitsunekko directories whose entry was found, that
+  entry came first for 85.8%, against 74.8% when the two lists were interleaved. RapidFuzz's `ratio`
+  also gave 85.8%, so `difflib` is enough.
+- The full catalog opens when there is no title, when nothing matches, or on Ctrl-R.
 - Each accepted prompt records the picked files' releases and formats as two lists without
   duplicates. Priority is prompt order, then mark order within a prompt.
 - A later episode prompts again when no file matches both lists. A listed release available only in
