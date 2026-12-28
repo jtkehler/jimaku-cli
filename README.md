@@ -6,7 +6,8 @@ for new episodes.
 
 ## Installation
 
-Install with [uv](https://docs.astral.sh/uv/) (recommended):
+Install with [uv](https://docs.astral.sh/uv/) (recommended). On Windows x64,
+follow the [PowerShell instructions](#windows-powershell) below.
 
 ```sh
 uv tool install jimaku-cli
@@ -59,6 +60,30 @@ jimaku download /path/to/series --id 123 --release Netflix --release NanakoRaws 
 
 In mpv, set `sub-auto=fuzzy` in `mpv.conf` to auto-load renamed subtitles with a
 release suffix, or pass `--no-release-tag` (see [Renaming](#renaming)).
+
+### Windows (PowerShell)
+
+On Windows x64, use Python 3.14 to avoid compiling dependencies. Save your
+[Jimaku API key](https://jimaku.cc/account) for your Windows account with `setx`.
+
+```powershell
+uv tool install --python 3.14 jimaku-cli
+setx JIMAKU_API_KEY "your-api-key"
+```
+
+`setx` does not change terminals that are already open. Open a new terminal
+window, then search:
+
+```powershell
+jimaku search 'C:\Videos\My Series' --rename --download
+```
+
+`--download` starts the download without having to replay the printed command.
+That command uses POSIX shell quoting and may need editing for PowerShell or
+`cmd.exe`.
+
+For `--sync`, put `ffmpeg.exe` on `PATH` or use forward slashes in the path,
+for example `--ffsubsync-args "--ffmpeg-path C:/ffmpeg/bin"`.
 
 ## Usage
 

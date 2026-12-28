@@ -37,7 +37,7 @@ Issues = "https://github.com/jtkehler/jimaku-cli/issues"
 Changelog = "https://github.com/jtkehler/jimaku-cli/releases"
 
 [project.scripts]
-jimaku = "jimaku_cli.cli:app"
+jimaku = "jimaku_cli.cli:run"
 
 [dependency-groups]
 dev = [

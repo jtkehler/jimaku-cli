@@ -26,6 +26,10 @@ The root command and both subcommands accept `--help` / `-h`. The root command a
 shift key from `-v`) and is listed in the plain "Options" panel beside `--help`: "Global options"
 means exactly `-q` and `-v`. After a subcommand it is a usage error like any unknown option.
 
+The console script is `cli:run`, not `cli:app`, because only the call can pass
+`windows_expand_args=False`. Without it, Typer expands arguments on Windows, and a directory named
+`Show [1]` becomes its sibling `Show 1`.
+
 ### Global options
 
 `--quiet` / `-q` and `--verbose` / `-v` belong to the root command and to every subcommand. They
@@ -330,6 +334,9 @@ flags. A colliding label produces a silently mislabeled track.
 
 Use fullwidth slashes in the sidecar label so a normalized provider such as `My/Group`
 stays within one filename. Keep the normalized provider for release matching.
+
+Remote filenames are otherwise used as they are: Jimaku sanitizes them on import, including for
+Windows, so jimaku-cli has no filename checks of its own.
 
 **Skip-existing is by output path.** An episode is done if the file that would be written is
 already there. `--overwrite` overwrites existing output files instead of skipping them. A changed
