@@ -511,7 +511,8 @@ disclosure): `Installation` (`uv` and `pipx` in separate code blocks linked to t
 sites, with no PyPI link), `Quick start` (API key persistence in `~/.bashrc`/`~/.zshrc` and fish
 `set -Ux`, current-directory and explicit-path `search` examples, and cron reuse linking to
 `Scripts and cron`), `Usage` (`Interactive search`, `Downloading and matching`, `Options`,
-`Renaming`, `Syncing`, `Output`), `Search environment variables`, `Scripts and cron`, `Development`,
+`Renaming`, `Syncing`, `Output`), `Search environment variables`, `Scripts and cron`,
+`Windows (PowerShell)` (all Windows instructions, linked from `Installation`), `Development`,
 `Acknowledgements` (direct open-source dependencies only), and `License`.
 
 - Omit `.` in `jimaku search` examples targeting the current directory; keep explicit directory
