@@ -6,7 +6,7 @@ import logging
 import os
 import socket
 import sys
-from importlib.metadata import version
+from importlib.metadata import distribution, version
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -739,6 +739,30 @@ def test_the_header_names_the_resolved_directory(library, monkeypatch):
 
     assert result.exit_code == 0, result.stderr
     assert result.stderr.splitlines()[0] == header(directory)
+
+
+def test_windows_entry_point_keeps_directory_brackets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("Show [1]", "Show 1"):
+        directory = tmp_path / name
+        directory.mkdir()
+        (directory / video_name(1)).touch()
+    client = StubClient([remote(1)])
+    monkeypatch.setenv("JIMAKU_API_KEY", "fixture-key")
+    # CliRunner passes explicit args, bypassing Typer's Windows-only glob expansion.
+    monkeypatch.setattr("typer.core.os", SimpleNamespace(name="nt", environ=os.environ))
+    target = tmp_path / "Show [1]"
+    monkeypatch.setattr(sys, "argv", ["jimaku", "download", str(target), "--id", "1"])
+    entry_point = distribution("jimaku-cli").entry_points["jimaku"]
+    with (
+        patch.object(cli, "JimakuClient", return_value=client),
+        pytest.raises(SystemExit) as result,
+    ):
+        entry_point.load()()
+
+    assert result.value.code == 0
+    assert client.downloaded == [target / subtitle_name(1)]
 
 
 def test_root_download_ignores_search_preferences(

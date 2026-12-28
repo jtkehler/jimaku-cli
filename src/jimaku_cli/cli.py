@@ -58,3 +58,8 @@ def main(
 
 app.add_typer(search_app)
 app.add_typer(download_app)
+
+
+def run() -> None:
+    # On Windows, Typer would expand a directory like "Show [1]" to "Show 1".
+    app(windows_expand_args=False)
